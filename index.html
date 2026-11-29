@@ -570,7 +570,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 14</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 15</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2480,7 +2480,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "14";
+const APP_VER = "15";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2747,13 +2747,17 @@ function formRows(ym) {
   const inc = L.map(n => [n, n === salary ? (x.salary || 0) + bi : incKind(n) === "carry" ? c : incKind(n) === "other" ? (x.other || 0) : (ex[n] || 0)]);
   const cats = [...catNames().filter(k => !/繰り?越/.test(k)), ...[UNSET, EXTRA, LOANCAT].filter(k => byCat[k])];
   const left = c + (x.salary || 0) + bi + extOf(ym) + (x.other || 0) - sv - sp;
-  const out = [...cats.map(k => [k, byCat[k] || 0]), ...(sv ? [["貯金", sv]] : []), ["翌月への繰り越し", left]];
+  // 支出合計は「使ったお金だけ」。貯金と翌月への繰り越しは、合計に入れずに、その下の行に出す
+  const out = cats.map(k => [k, byCat[k] || 0]), after = [...(sv ? [["貯金", sv]] : []), ["翌月への繰り越し", left]];
   const n = Math.max(inc.length, out.length), rows = [["収入", "", "支出", ""], ["種別", "金額", "費目", "金額"]], kinds = ["h", "h"];
   for (let i = 0; i < n; i++) { const a = inc[i], b = out[i]; rows.push([a ? a[0] : "", a ? f(a[1]) : "", b ? b[0] : "", b ? f(b[1]) : ""]); kinds.push("b"); }
   const totIn = inc.reduce((s, r) => s + r[1], 0), totOut = out.reduce((s, r) => s + r[1], 0);
   rows.push(["収入合計", f(totIn), "支出合計", f(totOut)]); kinds.push("f");
+  after.forEach(([k, v]) => { rows.push(["", "", k, f(v)]); kinds.push("b"); });
   return { rows, kinds };
 }
+// 費目の「翌月への繰り越し」に金額が入っていると、支出として数えてしまうので、PDFを作る前に知らせる
+const carryCatItems = yms => allE().filter(e => yms.includes(e.date.slice(0, 7))).flatMap(e => lines(e).filter(it => /繰り?越/.test(fixCat(it.cat)) && it.price).map(it => ({ e, it })));
 $("exForm").onclick = async () => {
   if (!plus().form) {
     openPanel(`<h2>⭐ 提出用の家計表は有料オプションです</h2><p>手元の家計簿用紙と同じ欄で、毎月の家計表をPDFにして印刷できる機能は、有料オプションです。</p><p class="muted">テスト版のあいだは「⚙ 設定」の「⭐ 有料オプション」で使えるようになります。</p>
@@ -2764,6 +2768,15 @@ $("exForm").onclick = async () => {
   const yms = exYms(), Y = month.slice(0, 4);
   const list = yms.length === 1 ? yms : yms.filter(ym => spendOf(ym) || incOf(ym));
   if (!list.length) { $("exStatus").textContent = "この範囲には記録がありません"; return; }
+  const wrong = carryCatItems(list);
+  if (wrong.length) {
+    $("exStatus").textContent = "";
+    openPanel(`<h2>⚠ 繰り越しが支出に入っています</h2><p style="margin-top:0">費目の「繰り越し」に金額が入っているため、支出として数えています。このままではPDFの金額が合わないので、作るのを止めました。</p>
+      ${wrong.slice(0, 10).map(({ e, it }) => `<div class="entry" style="cursor:default"><div class="b"><div class="s">${esc(it.name)}（${esc(fixCat(it.cat))}）</div><div class="muted">${e.date.slice(0, 4)}/${md(e.date)} ${esc(e.store || "")}</div></div><div class="a">${yen(it.price)}</div></div>`).join("")}${wrong.length > 10 ? `<p class="muted">ほか${wrong.length - 10}件</p>` : ""}
+      <p class="muted">繰り越しはアプリが自動で計算するので、記録する必要はありません。「🧾 レシート」などでこの記録を確かめ、まちがって入れたものなら消してください。別の支出なら、費目を直してください。</p>
+      <div class="row" style="justify-content:flex-end"><button class="btn main" onclick="closePanel()">閉じる</button></div>`);
+    return;
+  }
   $("exStatus").textContent = "提出用の家計表を作っています…";
   try {
     const pages = [];
