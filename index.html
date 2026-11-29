@@ -568,7 +568,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 9</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 10</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -662,7 +662,8 @@ const store = (() => {
     }
   };
 })();
-const save = () => store.set(JSON.parse(JSON.stringify(state)));
+// 画像そのもの（Blob）は記録に入れない（入れると空の {} になり、開き直したときに画像が壊れる）
+const save = () => store.set(JSON.parse(JSON.stringify(state, (k, v) => v instanceof Blob ? undefined : v)));
 
 // ===== AI =====
 const ERR = {
@@ -761,7 +762,7 @@ gemText.json = async (prompt, opts = {}) => {
   const parts = [{ text: prompt }];
   for (const im of [].concat(opts.images || [])) parts.push({ inline_data: { mime_type: im.type || "image/jpeg", data: await b64(im) } });
   const txt = await geminiCall({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "low" } } }, null, opts.stopWhen);
-  try { return JSON.parse(txt); } catch (e) { if (opts.stopWhen && opts.stopWhen(txt)) throw { code: "multi" }; const m = txt.match(/[\[{][\s\S]*[\]}]/); if (m) { try { return JSON.parse(m[0]); } catch (e2) {} } throw { code: "invalid_json" }; }
+  try { return JSON.parse(txt); } catch (e) { if (opts.stopWhen && opts.stopWhen(txt)) throw { code: "stopped", text: txt }; const m = txt.match(/[\[{][\s\S]*[\]}]/); if (m) { try { return JSON.parse(m[0]); } catch (e2) {} } throw { code: "invalid_json" }; }
 };
 gemText.test = async () => !!(await geminiCall({ contents: [{ role: "user", parts: [{ text: "「OK」とだけ返してください。" }] }] }));
 function refreshAI() {
@@ -838,9 +839,23 @@ function migrateBank() {
   }));
 }
 
-// 返事の先頭の "count" が2以上なら true（写真全体を最後まで読まずに、切り分けに進むため）
-const isMulti = t => { const m = /^\s*\{\s*"count"\s*:\s*(\d+)\s*[,}]/.exec(t); return !!m && +m[1] > 1; };
-async function readReceipt(blob, single, stopMulti) {
+// 返事の先頭の「枚数 count」と「レシートの上が向いている側 top」を読む（まだ届いていなければ null）
+const TURN = { right: 270, down: 180, left: 90 }; // まっすぐにするために、時計回りに回す角度
+function readHead(t) {
+  const m = /^\s*\{\s*"count"\s*:\s*(\d+)\s*,\s*"([^"]+)"\s*:\s*(?:"([^"]*)")?/.exec(t);
+  if (!m || (m[2] === "top" && m[3] === undefined)) return null;
+  return { count: +m[1], deg: m[2] === "top" ? TURN[m[3]] || 0 : 0 };
+}
+// 画像を時計回りに回す（90・180・270度）
+async function rotateImg(im, deg) {
+  const W = im.naturalWidth, H = im.naturalHeight, side = deg % 180 !== 0;
+  const c = document.createElement("canvas"); c.width = side ? H : W; c.height = side ? W : H;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.translate(c.width / 2, c.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(im, -W / 2, -H / 2);
+  return loadImage(await new Promise(r => c.toBlob(r, "image/jpeg", .95)));
+}
+// stopMulti：2枚以上なら途中で止めて {code:"multi"}／stopTurn：横向き・逆さなら途中で止めて {code:"turn", deg}
+async function readReceipt(blob, single, stopMulti, stopTurn) {
   const cats = catNames();
   const prompt = `添付の画像は買い物のレシートです。家計簿に書き込むために内容を読み取ってください。${single ? "\nこの画像は、何枚か並べて撮った写真から1枚分を切り抜いたものです。真ん中に大きく写っている1枚だけを読み、端に少し写り込んだとなりのレシートは無視して、receipts には1件だけ入れてください。" : ""}
 1枚の画像に複数のレシートが並んで写っていることがあります。その場合はレシートごとに分けて、左上から順に receipts に入れてください（品目を別のレシートと混ぜないこと）。
@@ -860,11 +875,19 @@ async function readReceipt(blob, single, stopMulti) {
 - レジ袋は商品として items に入れない。bag に {"has":true,"price":袋の金額} を入れる。レジ袋の行がなければ {"has":false,"price":0}。
 - 消費税は商品として items に入れない。tax に {"amount":税額,"included":true/false} を入れる。外税（合計の上に「消費税」「外税」として足されている）は included:false、内税（「内消費税」「(内税対象 … 消費税 …)」など合計に含まれている）は included:true。複数の税率の税額は合計する。書かれていなければ {"amount":0,"included":true}。
 - total はレシートの合計（お支払い金額）。お預かり・お釣りは入れない。
+- top は、レシートの上（店名がある側）が画像のどちら側にあるか。文字がそのまま読める向きなら "up"、レシートの上が画像の右側なら "right"、逆さまで下側なら "down"、左側なら "left"。何枚かあるときは、いちばん多い向き。スクリーンショットは "up"。
 - payment は支払い方法（現金・クレジット・電子マネー・QRなど。不明なら空文字）。
 - レシートではない、または読めない画像なら {"error":"理由"} だけを返す。一部のレシートだけ読めない場合は、読めたものだけを返す。
-次のJSONだけを返してください（count は読み取るレシートの枚数で、必ずいちばん最初に書く。レシートが1枚でも receipts の配列にする）:
-{"count":1,"receipts":[{"date":"2026-10-31","store":"○○スーパー","items":[{"raw":"ｷﾞｭｳﾆｭｳ","name":"牛乳","price":178,"disc":20,"cat":"${cats[0]}","guess":false}],"bill_discount":0,"bag":{"has":false,"price":0},"tax":{"amount":13,"included":true},"total":178,"payment":"現金"}]}`;
-  const res = await sample.json(prompt, { images: [blob], ...(stopMulti ? { stopWhen: isMulti } : {}) });
+次のJSONだけを返してください（count は読み取るレシートの枚数。必ず count、top の順に最初に書く。レシートが1枚でも receipts の配列にする）:
+{"count":1,"top":"up","receipts":[{"date":"2026-10-31","store":"○○スーパー","items":[{"raw":"ｷﾞｭｳﾆｭｳ","name":"牛乳","price":178,"disc":20,"cat":"${cats[0]}","guess":false}],"bill_discount":0,"bag":{"has":false,"price":0},"tax":{"amount":13,"included":true},"total":178,"payment":"現金"}]}`;
+  const stop = h => !!h && ((stopTurn && h.deg > 0) || (stopMulti && h.count > 1));
+  let res;
+  try { res = await sample.json(prompt, { images: [blob], ...(stopMulti || stopTurn ? { stopWhen: t => stop(readHead(t)) } : {}) }); }
+  catch (e) {
+    const h = e && e.code === "stopped" && readHead(e.text || ""); if (!h) throw e;
+    throw stopTurn && h.deg ? { code: "turn", deg: h.deg } : { code: "multi" };
+  }
+  if (stopTurn && res && !res.error && TURN[res.top]) throw { code: "turn", deg: TURN[res.top] };
   if (!res || res.error) throw { code: "refused", message: res && res.error };
   const list = Array.isArray(res.receipts) ? res.receipts : Array.isArray(res) ? res : [res];
   if (!list.length) throw { code: "refused", message: "レシートが見つかりませんでした" };
@@ -1466,12 +1489,21 @@ const FATAL = ["no_key", "bad_key", "key_denied", "rate_limited", "offline"];
 async function analyzeImage(im, mode, status, memo = {}) {
   const say = (f, t) => status && status({ f, t });
   const timed = async (name, fn) => { const t0 = Date.now(); try { return await fn(); } finally { (memo.log = memo.log || []).push({ name, sec: (Date.now() - t0) / 1000 }); } };
-  const whole = blankDraft(shrink(im, 240, .6).dataUrl(), await shrink(im, 1400, .8).toBlob());
+  im = memo.im || im;
+  // 横向き・逆さの写真は、回してから読み直す。回す向きを間違えたときのために、2回まで直す
+  const upright = async (first, read, turned) => {
+    let cur = first;
+    for (let k = turned.n || 0; ; k++) {
+      try { return await read(cur, k < 2); }
+      catch (e) { if (!e || e.code !== "turn") throw e; cur = await rotateImg(cur, e.deg); turned.n = k + 1; turned.set(cur); }
+    }
+  };
   // 速さのため、まず写真全体を1回だけ読む（ほとんどは1枚なので、これで終わり）。
   // 「写真から」で2枚以上写っていたときだけ、位置を調べて1枚ずつ切り分けて読み直す（従来どおりの正確さ）
   let rs = memo.rs || null, err = null, multi = !!memo.multi;
   const readWhole = async stop => {
-    try { rs = memo.rs = await timed("写真全体", async () => readReceipt(await shrink(im, 2400, .85).toBlob(), false, stop)); }
+    const turned = { n: memo.turns || 0, set: x => { im = memo.im = x; memo.turns = turned.n; say(.1, "写真の向きを縦に直しています"); } };
+    try { rs = memo.rs = await upright(im, (x, t) => timed("写真全体", async () => readReceipt(await shrink(x, 2400, .85).toBlob(), false, stop, t)), turned); }
     catch (e) { if (e && e.code === "multi") { multi = memo.multi = true; return; } if (e && FATAL.includes(e.code)) throw e; err = e; }
   };
   if (!rs && !multi) { say(.05, "写真を調べています"); await readWhole(mode === "pick"); }
@@ -1490,6 +1522,7 @@ async function analyzeImage(im, mode, status, memo = {}) {
   // 途中で止めたのに切り分けられなかったときは、写真全体を最後まで読む
   if (boxes.length <= 1 && !rs && multi) { say(.4, "写真全体を読んでいます"); await readWhole(false); }
   if (boxes.length <= 1) {
+    const whole = blankDraft(shrink(im, 240, .6).dataUrl(), await shrink(im, 1400, .8).toBlob());
     if (rs && rs.length > 1 && mode === "pick") {
       return rs.slice(0, MULTI_MAX).map((r, i, l) => fillDraft({ ...whole, whole: true, qi: i + 1, qn: l.length,
         note: `1枚ずつに切り分けられなかったので、写真全体から読みました。読み違いや、となりのレシートとの混ざりがないか、金額をよく確かめてください。${i === 0 && rs.length > MULTI_MAX ? "4枚以上あったので、3枚だけ入れました。残りは別の写真で読み込んでください。" : ""}` }, r));
@@ -1507,14 +1540,13 @@ async function analyzeImage(im, mode, status, memo = {}) {
   step();
   const res = await Promise.allSettled(boxes.map(async (b, i) => {
     if (out[i]) return;
-    const c = crops[i];
+    let c = crops[i], r = null, err = null;
+    const turned = { n: 0, set: x => { c = x; } };
+    const read = () => upright(c, (x, t) => timed(`${i + 1}枚目`, async () => readReceipt(await shrink(x, 2400, .9).toBlob(), true, false, t)), turned);
+    try { try { r = await read(); } catch (e) { if (!e || e.code !== "busy") throw e; await sleep(3000); r = await read(); } }
+    catch (e) { if (e && FATAL.includes(e.code)) throw e; err = e; }
     const d = blankDraft(shrink(c, 240, .6).dataUrl(), await shrink(c, 1400, .8).toBlob());
-    const big = await shrink(c, 2400, .9).toBlob();
-    const read = () => timed(`${i + 1}枚目`, () => readReceipt(big, true));
-    try {
-      let r; try { r = await read(); } catch (e) { if (!e || e.code !== "busy") throw e; await sleep(3000); r = await read(); }
-      fillDraft(d, r[0]);
-    } catch (e) { if (e && FATAL.includes(e.code)) throw e; failDraft(d, e, "\nこの1枚だけ、文字が読める近さで撮り直して「写真から」で読み込んでください。"); }
+    if (r) fillDraft(d, r[0]); else failDraft(d, err, "\nこの1枚だけ、文字が読める近さで撮り直して「写真から」で読み込んでください。");
     d.qi = i + 1; d.qn = n; d.multi = true;
     if (i === 0 && over) d.note = "4枚以上写っていたので、左上から3枚だけ読みました。4枚目からは文字がつぶれやすいので、別の写真で読み込んでください。";
     out[i] = d; step();
@@ -1635,6 +1667,7 @@ function renderJobBar() {
 }
 // 読み取り済みの下書きを開く（大きい画像は保存場所から出す）
 function showDraft(d) {
+  if (d && d.full && !(d.full instanceof Blob)) delete d.full;
   if (d && d.pid && d.hasPimg && !d.full) { store.getImg("p-" + d.pid).then(b => { d.full = b || null; draft = d; renderDraft(); }); return; }
   draft = d; renderDraft();
 }
@@ -1645,6 +1678,40 @@ function openEntry(id) {
   const e = state.entries.find(x => x.id === id); if (!e) return;
   draft = JSON.parse(JSON.stringify(e));
   renderDraft();
+}
+
+// 画像を手で回す。何度回しても画質が落ちないように、いつも元の画像から作り直す
+const turnBase = new WeakMap(); let turning = false;
+async function turnDraft(d, deg) {
+  if (turning) return; turning = true;
+  try {
+    let b = turnBase.get(d);
+    if (!b) {
+      const blob = d.full instanceof Blob ? d.full : d.hasImg && d.id ? await store.getImg(d.id) : null;
+      b = { im: await loadImage(blob || dataUrlToBlob(d.thumb)), deg: 0, big: !!blob }; turnBase.set(d, b);
+    }
+    const next = (b.deg + deg) % 360, r = next ? await rotateImg(b.im, next) : b.im;
+    const full = b.big ? await shrink(r, 1400, .9).toBlob() : null;
+    if (draft !== d) return;
+    if (d.pid && full) { if (await store.putImg("p-" + d.pid, full)) d.hasPimg = true; }
+    b.deg = next; d.thumb = shrink(r, 240, .6).dataUrl(); if (full) d.full = full;
+    if (d.pid) save();
+    if (draft === d) renderDraft();
+  } catch (e) { toast("画像を回せませんでした"); }
+  finally { turning = false; }
+}
+async function rereadDraft(d) {
+  if (turning || !sample || !(d.full instanceof Blob)) return;
+  turning = true; d.busy = true;
+  openPanel(`<img class="thumb" src="${d.thumb}" alt=""><div class="spin"></div><p style="text-align:center;margin:0"><b>この向きで読み直しています…</b></p><p class="muted" style="text-align:center">10〜40秒ほどかかります</p>`);
+  try {
+    const r = await readReceipt(d.full, !!d.multi);
+    if (draft !== d) return;
+    delete d.err; delete d.manual; fillDraft(d, r[0]);
+    d.note = r.length > 1 ? "この画像には何枚かのレシートが写っていたので、1枚目だけ読み直しました。" : "";
+    if (d.pid) save();
+  } catch (e) { if (draft === d) toast((e && e.message && e.code === "refused" ? "読み取れませんでした：" + e.message : errMsg(e)) + "（前の内容を残しました）"); }
+  finally { turning = false; d.busy = false; if (draft === d) renderDraft(); }
 }
 
 // PCの広い画面では、左側に読める大きさの画像を出す
@@ -1664,7 +1731,7 @@ function renderDraft() {
   const cats = [UNSET, ...catNames()];
   d.bag = d.bag || { has: false, price: 0 }; d.tax = d.tax || { amount: 0, incl: true };
   openPanel(`
-    ${d.thumb ? `<div class="dsplit"><div class="dimg"><img class="thumb" src="${d.thumb}" alt="" id="dThumb" style="cursor:zoom-in">${(d.full || d.hasImg) ? `<p class="muted" style="text-align:center;margin:-6px 0 8px">画像を押すと大きく見られます</p>` : ""}</div><div class="dform">` : ""}
+    ${d.thumb ? `<div class="dsplit"><div class="dimg"><div class="row" style="justify-content:center;margin-bottom:8px"><button class="btn sm" id="dTurnL">↺ 左に回す</button><button class="btn sm" id="dTurnR">↻ 右に回す</button>${sample && !d.id && !d.whole && d.full instanceof Blob ? `<button class="btn sm" id="dReread">🔄 この向きで読み直す</button>` : ""}</div><img class="thumb" src="${d.thumb}" alt="" id="dThumb" style="cursor:zoom-in">${(d.full || d.hasImg) ? `<p class="muted" style="text-align:center;margin:-6px 0 8px">画像を押すと大きく見られます</p>` : ""}</div><div class="dform">` : ""}
     ${!d.id && !d.manual && !d.busy && d.store !== undefined && (d.items || []).length && !d.err ? `<p style="margin:0 0 4px;text-align:right"><button class="repl" id="dReport">⚑ AIの答えを報告</button></p>` : ""}
     <h2>${d.id ? "記録を直す" : d.manual ? (d.thumb ? "手で入力（写真を見ながら）" : "手で入力") : "読み取った内容"}${d.qn > 1 ? `<span class="muted" style="font-weight:400">（${d.qi}/${d.qn}枚目）</span>` : ""}${d.pid ? `<span class="muted" style="font-weight:400">（残り${(state.pending || []).length}件）</span>` : ""}</h2>
     ${d.qn > 1 && d.qi === 1 && !d.whole ? `<p class="note" style="margin:0 0 8px">1枚の写真から${d.qn}枚のレシートを見つけて、1枚ずつ切り分けて読みました。1枚ずつ確かめて書き込んでください。</p>` : ""}
@@ -1718,6 +1785,11 @@ function renderDraft() {
   };
   if ($("dReport")) $("dReport").onclick = () => openReport(`${d.date} ${d.store}\n` + (d.items || []).map(it => `${it.name} ${it.price}円 [${it.cat}]`).join("\n"));
   const sync = () => { d.date = $("dDate").value || todayStr(); d.store = $("dStore").value.trim(); d.pay = $("dPay").value.trim(); };
+  if ($("dTurnL")) { $("dTurnL").onclick = () => { sync(); updSum(); turnDraft(d, 270); }; $("dTurnR").onclick = () => { sync(); updSum(); turnDraft(d, 90); }; }
+  if ($("dReread")) $("dReread").onclick = e => {
+    if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = "もう一度押すと、今の内容を置きかえて読み直します"; return; }
+    sync(); updSum(); rereadDraft(d);
+  };
   if ($("dPayChips")) $("dPayChips").onclick = ev => {
     const b = ev.target.closest("[data-pay]"); if (!b) return;
     b.classList.toggle("on");
@@ -1764,7 +1836,7 @@ function renderDraft() {
     updSum();
     const isNew = !d.id;
     const e = { id: d.id || uid(), date: d.date, store: d.store, items, total: d.total || 0, pay: d.pay, bag: d.bag, tax: d.tax, memo: d.memo || "", thumb: d.thumb || "", hasImg: !!d.hasImg, created: d.created || Date.now() };
-    if (d.full) { e.hasImg = true; store.putImg(e.id, d.full).then(ok => { if (!ok) { e.hasImg = false; save(); } updImgInfo(); }); }
+    if (d.full instanceof Blob) { bigImg.key = null; e.hasImg = true; store.putImg(e.id, d.full).then(ok => { if (!ok) { e.hasImg = false; save(); } updImgInfo(); }); }
     state.entries = state.entries.filter(x => x.id !== e.id).concat(e);
     if (d.pid) dropPending(d);
     save();
@@ -2039,7 +2111,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "9";
+const APP_VER = "10";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
