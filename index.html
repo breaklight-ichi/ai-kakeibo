@@ -568,7 +568,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 8</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 9</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -798,7 +798,8 @@ function shrink(im, maxPx, q) {
   const s = Math.min(1, maxPx / Math.max(im.naturalWidth, im.naturalHeight));
   const c = document.createElement("canvas");
   c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s);
-  c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(im, 0, 0, c.width, c.height);
   return { canvas: c, toBlob: () => new Promise(r => c.toBlob(r, "image/jpeg", q)), dataUrl: () => c.toDataURL("image/jpeg", q) };
 }
 
@@ -1393,22 +1394,66 @@ function nextInQueue() { if (!queue.length) return false; showDraft(queue.shift(
 $("ov").addEventListener("click", e => { if (e.target === $("ov") && !draft?.busy) closePanel(); });
 
 // レシートの位置を探す（まとめ読み用。写真の左上0・右下100の割合）
+// AIは 0〜100 のほかに、0〜1000 や 0〜1 で答えることがあるので、0〜100 にそろえる。おかしな位置なら null
+function fixBoxes(list) {
+  const num = v => typeof v === "number" || (typeof v === "string" && v.trim() !== "") ? Number(v) : NaN;
+  const bs = (Array.isArray(list) ? list : []).filter(Boolean).map(b => {
+    const q = b.box_2d; // [上, 左, 下, 右]（0〜1000）
+    if (Array.isArray(q) && q.length === 4) { const [t, l, bt, r] = q.map(num); return { x: l / 10, y: t / 10, w: (r - l) / 10, h: (bt - t) / 10, done: true }; }
+    return { x: num(b.x), y: num(b.y), w: num(b.w), h: num(b.h) };
+  });
+  if (!bs.length) return [];
+  if (bs.some(b => ![b.x, b.y, b.w, b.h].every(Number.isFinite) || b.x < 0 || b.y < 0 || b.w <= 0 || b.h <= 0)) return null;
+  const raw = bs.filter(b => !b.done);
+  if (raw.length) {
+    const max = Math.max(...raw.flatMap(b => [b.x + b.w, b.y + b.h]));
+    const k = max <= 1.05 ? 100 : max <= 106 ? 1 : max >= 300 && max <= 1060 ? .1 : 0;
+    if (!k) return null;
+    raw.forEach(b => { b.x *= k; b.y *= k; b.w *= k; b.h *= k; });
+  }
+  const out = bs.map(b => { const x = Math.min(b.x, 100), y = Math.min(b.y, 100); return { x, y, w: Math.min(b.w, 100 - x), h: Math.min(b.h, 100 - y), over: b.x + b.w > 106 || b.y + b.h > 106 }; });
+  if (out.some(b => b.over || b.w <= 3 || b.h <= 3)) return null;
+  // 同じ場所を2回答えているとき（重なりが小さい方の半分より大きい）は使わない
+  for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) {
+    const a = out[i], b = out[j], ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    if (ox > 0 && oy > 0 && ox * oy > .5 * Math.min(a.w * a.h, b.w * b.h)) return null;
+  }
+  return out.map(({ x, y, w, h }) => ({ x, y, w, h }));
+}
 async function locateReceipts(blob) {
+  const first = fixBoxes(await locateAsk(blob));
+  if (first) return first;
+  // 位置がおかしいときは、別の聞き方でもう一度だけ聞く
+  const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ、紙全体（上の店名から下の端まで）を囲む位置を答えてください。
+- box_2d は [上, 左, 下, 右] の順で、写真の左上を0、右下を1000とした整数。
+- 少し大きめに囲む。となりのレシートとは重ねない。左上から順番に並べる。
+- レシートが無ければ空の配列。
+次のJSONだけを返してください: {"receipts":[{"box_2d":[30,50,930,330]}]}`, { images: [blob], modelTier: "default" });
+  return fixBoxes(r && r.receipts) || [];
+}
+async function locateAsk(blob) {
   const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ位置を答えてください。
-- 位置は写真の左上を(0,0)、右下を(100,100)とした割合で、レシートの紙全体（上の店名から下の端まで）が入る四角形 x,y,w,h。
+- 位置は写真の左上を(0,0)、右下を(100,100)とした割合で、レシートの紙全体（上の店名から下の端まで）が入る四角形 x,y,w,h（x,y は左上の位置、w は幅、h は高さ。1000やピクセルではなく、必ず0〜100の数字）。
 - 少し大きめに囲む。となりのレシートとは重ねない。左上から順番に並べる。
 - レシートが無ければ空の配列。
 次のJSONだけを返してください: {"receipts":[{"x":5,"y":3,"w":28,"h":90}]}`, { images: [blob], modelTier: "default" });
-  return (Array.isArray(r && r.receipts) ? r.receipts : []).map(b => ({ x: +b.x || 0, y: +b.y || 0, w: +b.w || 0, h: +b.h || 0 })).filter(b => b.w > 3 && b.h > 3);
+  return r && r.receipts;
 }
-// 元の画質のまま1枚分を切り抜く（まわりに少し余白をつける）
+// 元の画質のまま1枚分を切り抜く（まわりに少し余白をつける）。切り抜けない・何も写っていないときは null
 function cropBox(im, b) {
   const W = im.naturalWidth, H = im.naturalHeight, padX = 2.5, padY = 2;
   const x0 = Math.max(0, (b.x - padX) / 100 * W), y0 = Math.max(0, (b.y - padY) / 100 * H);
   const x1 = Math.min(W, (b.x + b.w + padX) / 100 * W), y1 = Math.min(H, (b.y + b.h + padY) / 100 * H);
+  if (!(x1 - x0 >= 20 && y1 - y0 >= 20)) return Promise.resolve(null);
   const c = document.createElement("canvas"); c.width = Math.round(x1 - x0); c.height = Math.round(y1 - y0);
-  c.getContext("2d").drawImage(im, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
-  return new Promise(res => { const o = new Image(); o.onload = () => res(o); o.src = c.toDataURL("image/jpeg", .95); });
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(im, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+  const t = document.createElement("canvas"); t.width = t.height = 64;
+  const tg = t.getContext("2d"); tg.drawImage(c, 0, 0, 64, 64);
+  const px = tg.getImageData(0, 0, 64, 64).data; let lo = 255, hi = 0;
+  for (let i = 0; i < px.length; i += 4) { lo = Math.min(lo, px[i], px[i + 1], px[i + 2]); hi = Math.max(hi, px[i], px[i + 1], px[i + 2]); }
+  if (hi - lo < 6) return Promise.resolve(null);
+  return new Promise(res => { const o = new Image(); o.onload = () => res(o); o.onerror = () => res(null); o.src = c.toDataURL("image/jpeg", .95); });
 }
 const MULTI_MAX = 3, BATCH_MAX = 30;
 const blankDraft = (thumb, full) => ({ id: null, busy: true, thumb, full, date: todayStr(), store: "", items: [], total: 0, pay: "" });
@@ -1436,12 +1481,22 @@ async function analyzeImage(im, mode, status, memo = {}) {
     try { boxes = await timed("場所調べ", async () => locateReceipts(await shrink(im, 1600, .85).toBlob())); } catch (e) { if (e && FATAL.includes(e.code)) throw e; boxes = []; }
     memo.boxes = boxes;
   }
+  // AIに送る前に、全部切り抜けるかを確かめる（黒い画像を読ませない）
+  let crops = [];
+  if (boxes.length > 1) {
+    for (const b of boxes.slice(0, MULTI_MAX)) crops.push(await cropBox(im, b));
+    if (crops.some(c => !c)) { boxes = memo.boxes = []; crops = []; }
+  }
   // 途中で止めたのに切り分けられなかったときは、写真全体を最後まで読む
   if (boxes.length <= 1 && !rs && multi) { say(.4, "写真全体を読んでいます"); await readWhole(false); }
   if (boxes.length <= 1) {
+    if (rs && rs.length > 1 && mode === "pick") {
+      return rs.slice(0, MULTI_MAX).map((r, i, l) => fillDraft({ ...whole, whole: true, qi: i + 1, qn: l.length,
+        note: `1枚ずつに切り分けられなかったので、写真全体から読みました。読み違いや、となりのレシートとの混ざりがないか、金額をよく確かめてください。${i === 0 && rs.length > MULTI_MAX ? "4枚以上あったので、3枚だけ入れました。残りは別の写真で読み込んでください。" : ""}` }, r));
+    }
     if (rs) {
       fillDraft(whole, rs[0]);
-      if (rs.length > 1) whole.note = mode === "camera" ? "📷 この写真には複数のレシートが写っていたので、1枚目だけ読みました。まとめて読むときは、スマホのカメラアプリで撮った写真を「🖼 写真から」で読み込んでください。" : "この写真には複数のレシートが写っていたようですが、分けられなかったので1枚目だけ読みました。1枚ずつ撮り直すと確実です。";
+      if (rs.length > 1) whole.note = mode === "camera" ? "📷 この写真には複数のレシートが写っていたので、1枚目だけ読みました。まとめて読むときは、スマホのカメラアプリで撮った写真を「🖼 写真から」で読み込んでください。" : "";
     } else failDraft(whole, err);
     return [whole];
   }
@@ -1452,7 +1507,7 @@ async function analyzeImage(im, mode, status, memo = {}) {
   step();
   const res = await Promise.allSettled(boxes.map(async (b, i) => {
     if (out[i]) return;
-    const c = await cropBox(im, b);
+    const c = crops[i];
     const d = blankDraft(shrink(c, 240, .6).dataUrl(), await shrink(c, 1400, .8).toBlob());
     const big = await shrink(c, 2400, .9).toBlob();
     const read = () => timed(`${i + 1}枚目`, () => readReceipt(big, true));
@@ -1612,7 +1667,7 @@ function renderDraft() {
     ${d.thumb ? `<div class="dsplit"><div class="dimg"><img class="thumb" src="${d.thumb}" alt="" id="dThumb" style="cursor:zoom-in">${(d.full || d.hasImg) ? `<p class="muted" style="text-align:center;margin:-6px 0 8px">画像を押すと大きく見られます</p>` : ""}</div><div class="dform">` : ""}
     ${!d.id && !d.manual && !d.busy && d.store !== undefined && (d.items || []).length && !d.err ? `<p style="margin:0 0 4px;text-align:right"><button class="repl" id="dReport">⚑ AIの答えを報告</button></p>` : ""}
     <h2>${d.id ? "記録を直す" : d.manual ? (d.thumb ? "手で入力（写真を見ながら）" : "手で入力") : "読み取った内容"}${d.qn > 1 ? `<span class="muted" style="font-weight:400">（${d.qi}/${d.qn}枚目）</span>` : ""}${d.pid ? `<span class="muted" style="font-weight:400">（残り${(state.pending || []).length}件）</span>` : ""}</h2>
-    ${d.qn > 1 && d.qi === 1 ? `<p class="note" style="margin:0 0 8px">1枚の写真から${d.qn}枚のレシートを見つけて、1枚ずつ切り分けて読みました。1枚ずつ確かめて書き込んでください。</p>` : ""}
+    ${d.qn > 1 && d.qi === 1 && !d.whole ? `<p class="note" style="margin:0 0 8px">1枚の写真から${d.qn}枚のレシートを見つけて、1枚ずつ切り分けて読みました。1枚ずつ確かめて書き込んでください。</p>` : ""}
     ${d.note ? `<p class="note" style="margin:0 0 8px">${esc(d.note)}</p>` : ""}
     ${(() => { const du = findDup(d); return du ? `<p class="diff bad" style="margin:0 0 8px">⚠ 同じ日・同じ金額の記録がもうあります（${esc(du.store || "店名なし")} ${yen(entrySum(du))}）。二重に書き込んでいないか確かめてください。</p>` : ""; })()}
     ${d.err ? `<p class="err" style="white-space:pre-wrap">${esc(d.err)}</p>` : `<p class="muted" style="margin-top:0">${d.id || d.manual ? "" : "違うところがあれば直してから書き込んでください。"}</p>`}
@@ -1984,7 +2039,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "8";
+const APP_VER = "9";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
