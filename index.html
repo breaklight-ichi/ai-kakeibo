@@ -568,7 +568,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 10</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 11</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -859,6 +859,8 @@ async function readReceipt(blob, single, stopMulti, stopTurn) {
   const cats = catNames();
   const prompt = `添付の画像は買い物のレシートです。家計簿に書き込むために内容を読み取ってください。${single ? "\nこの画像は、何枚か並べて撮った写真から1枚分を切り抜いたものです。真ん中に大きく写っている1枚だけを読み、端に少し写り込んだとなりのレシートは無視して、receipts には1件だけ入れてください。" : ""}
 1枚の画像に複数のレシートが並んで写っていることがあります。その場合はレシートごとに分けて、左上から順に receipts に入れてください（品目を別のレシートと混ぜないこと）。
+レシート同士のすき間が無く、くっついて1枚の紙のように見えることもあります。紙の切れ目だけで決めず、店名・日付・合計がそれぞれ別にあれば、別のレシートとして数えてください（横に並ぶときも、縦につながるときも同じ）。同じ店・同じ日でも、時刻やレシート番号が違う別の買い物なら別のレシートです。
+ただし、クレジットカードの売上票・お客様控え・ポイントの明細・クーポンなど、写っているレシートと同じ買い物の控えや付属の紙は、別のレシートとして数えないでください（二重に記録しないため）。長い1枚のレシートの途中の小計で分けないでください。
 ネットショップの購入履歴・注文確認メール・カード明細などのスクリーンショットのこともあります。その場合は注文（お店）ごとに1件として、同じ形で読み取ってください（store はショップ名、送料は品目「送料」として入れる）。
 費目は次の中から選んでください: ${cats.map(c => `「${c}」`).join("、")}\n費目の決め方: まず「何の商品か」を推測してから費目を選ぶ。7割くらいの自信があれば費目を選び、そのとき確信がなければ guess を true にする。何の商品か本当に見当がつかないときだけ "未設定" にする。
 ペット関係の商品（ペットフード、おやつ、猫砂、ペットシーツ、首輪、ペット用シャンプー、動物病院など）は、日用品・食費にはしない。費目の中に「ペット」を含むものがあればそれを、なければ「その他」があれば「その他」を、どちらもなければ "未設定" を選ぶ。
@@ -1443,19 +1445,27 @@ function fixBoxes(list) {
   }
   return out.map(({ x, y, w, h }) => ({ x, y, w, h }));
 }
-async function locateReceipts(blob) {
-  const first = fixBoxes(await locateAsk(blob));
-  if (first) return first;
+const LOCATE_RULE = `- レシート同士のすき間が無く、くっついていることもある。紙の切れ目だけで決めず、店名・日付・合計がそれぞれ別にあれば別のレシートとして分け、境目で四角形を分ける。
+- カードの売上票・お客様控え・クーポンなど、写っているレシートと同じ買い物の紙は、別のレシートとして数えない。長い1枚のレシートを途中で分けない。`;
+// n を渡すと、ちょうど n 枚に分けられたときだけ結果を返す
+async function locateReceipts(blob, n = 0) {
+  const hint = n ? `\nこの写真には、レシートがちょうど${n}枚写っています。すき間が無くても、${n}枚それぞれの位置を答えてください。` : "";
+  const ok = bs => bs && (!n || bs.length === n);
+  const first = fixBoxes(await locateAsk(blob, hint));
+  if (ok(first)) return first;
   // 位置がおかしいときは、別の聞き方でもう一度だけ聞く
-  const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ、紙全体（上の店名から下の端まで）を囲む位置を答えてください。
+  const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ、紙全体（上の店名から下の端まで）を囲む位置を答えてください。${hint}
+${LOCATE_RULE}
 - box_2d は [上, 左, 下, 右] の順で、写真の左上を0、右下を1000とした整数。
 - 少し大きめに囲む。となりのレシートとは重ねない。左上から順番に並べる。
 - レシートが無ければ空の配列。
 次のJSONだけを返してください: {"receipts":[{"box_2d":[30,50,930,330]}]}`, { images: [blob], modelTier: "default" });
-  return fixBoxes(r && r.receipts) || [];
+  const second = fixBoxes(r && r.receipts);
+  return ok(second) ? second : [];
 }
-async function locateAsk(blob) {
-  const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ位置を答えてください。
+async function locateAsk(blob, hint) {
+  const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ位置を答えてください。${hint}
+${LOCATE_RULE}
 - 位置は写真の左上を(0,0)、右下を(100,100)とした割合で、レシートの紙全体（上の店名から下の端まで）が入る四角形 x,y,w,h（x,y は左上の位置、w は幅、h は高さ。1000やピクセルではなく、必ず0〜100の数字）。
 - 少し大きめに囲む。となりのレシートとは重ねない。左上から順番に並べる。
 - レシートが無ければ空の配列。
@@ -1463,10 +1473,10 @@ async function locateAsk(blob) {
   return r && r.receipts;
 }
 // 元の画質のまま1枚分を切り抜く（まわりに少し余白をつける）。切り抜けない・何も写っていないときは null
-function cropBox(im, b) {
-  const W = im.naturalWidth, H = im.naturalHeight, padX = 2.5, padY = 2;
-  const x0 = Math.max(0, (b.x - padX) / 100 * W), y0 = Math.max(0, (b.y - padY) / 100 * H);
-  const x1 = Math.min(W, (b.x + b.w + padX) / 100 * W), y1 = Math.min(H, (b.y + b.h + padY) / 100 * H);
+function cropBox(im, b, pad = { l: 2.5, r: 2.5, t: 2, b: 2 }) {
+  const W = im.naturalWidth, H = im.naturalHeight;
+  const x0 = Math.max(0, (b.x - pad.l) / 100 * W), y0 = Math.max(0, (b.y - pad.t) / 100 * H);
+  const x1 = Math.min(W, (b.x + b.w + pad.r) / 100 * W), y1 = Math.min(H, (b.y + b.h + pad.b) / 100 * H);
   if (!(x1 - x0 >= 20 && y1 - y0 >= 20)) return Promise.resolve(null);
   const c = document.createElement("canvas"); c.width = Math.round(x1 - x0); c.height = Math.round(y1 - y0);
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
@@ -1477,6 +1487,19 @@ function cropBox(im, b) {
   for (let i = 0; i < px.length; i += 4) { lo = Math.min(lo, px[i], px[i + 1], px[i + 2]); hi = Math.max(hi, px[i], px[i + 1], px[i + 2]); }
   if (hi - lo < 6) return Promise.resolve(null);
   return new Promise(res => { const o = new Image(); o.onload = () => res(o); o.onerror = () => res(null); o.src = c.toDataURL("image/jpeg", .95); });
+}
+// まわりの余白。となりにレシートがある側は、すき間の半分まで（すき間が無ければ0）
+function cropPads(bs) {
+  return bs.map((a, i) => {
+    const p = { l: 2.5, r: 2.5, t: 2, b: 2 };
+    bs.forEach((o, j) => {
+      if (i === j) return;
+      const ox = Math.min(a.x + a.w, o.x + o.w) - Math.max(a.x, o.x), oy = Math.min(a.y + a.h, o.y + o.h) - Math.max(a.y, o.y);
+      if (oy > 0 && ox < oy) { const g = Math.max(0, -ox / 2); if (o.x + o.w / 2 > a.x + a.w / 2) p.r = Math.min(p.r, g); else p.l = Math.min(p.l, g); }
+      else if (ox > 0) { const g = Math.max(0, -oy / 2); if (o.y + o.h / 2 > a.y + a.h / 2) p.b = Math.min(p.b, g); else p.t = Math.min(p.t, g); }
+    });
+    return p;
+  });
 }
 const MULTI_MAX = 3, BATCH_MAX = 30;
 const blankDraft = (thumb, full) => ({ id: null, busy: true, thumb, full, date: todayStr(), store: "", items: [], total: 0, pay: "" });
@@ -1495,14 +1518,14 @@ async function analyzeImage(im, mode, status, memo = {}) {
     let cur = first;
     for (let k = turned.n || 0; ; k++) {
       try { return await read(cur, k < 2); }
-      catch (e) { if (!e || e.code !== "turn") throw e; cur = await rotateImg(cur, e.deg); turned.n = k + 1; turned.set(cur); }
+      catch (e) { if (!e || e.code !== "turn") throw e; cur = await rotateImg(cur, e.deg); turned.n = k + 1; turned.set(cur, e.deg); }
     }
   };
   // 速さのため、まず写真全体を1回だけ読む（ほとんどは1枚なので、これで終わり）。
   // 「写真から」で2枚以上写っていたときだけ、位置を調べて1枚ずつ切り分けて読み直す（従来どおりの正確さ）
   let rs = memo.rs || null, err = null, multi = !!memo.multi;
   const readWhole = async stop => {
-    const turned = { n: memo.turns || 0, set: x => { im = memo.im = x; memo.turns = turned.n; say(.1, "写真の向きを縦に直しています"); } };
+    const turned = { n: memo.turns || 0, set: (x, deg) => { im = memo.im = x; memo.deg = ((memo.deg || 0) + deg) % 360; memo.turns = turned.n; say(.1, "写真の向きを縦に直しています"); } };
     try { rs = memo.rs = await upright(im, (x, t) => timed("写真全体", async () => readReceipt(await shrink(x, 2400, .85).toBlob(), false, stop, t)), turned); }
     catch (e) { if (e && e.code === "multi") { multi = memo.multi = true; return; } if (e && FATAL.includes(e.code)) throw e; err = e; }
   };
@@ -1510,15 +1533,17 @@ async function analyzeImage(im, mode, status, memo = {}) {
   let boxes = memo.boxes || [];
   if (mode === "pick" && !memo.boxes && (multi || (rs && rs.length > 1))) {
     say(.2, "レシートが2枚以上あるので、場所を調べています");
-    try { boxes = await timed("場所調べ", async () => locateReceipts(await shrink(im, 1600, .85).toBlob())); } catch (e) { if (e && FATAL.includes(e.code)) throw e; boxes = []; }
+    try { boxes = await timed("場所調べ", async () => locateReceipts(await shrink(im, 1600, .85).toBlob(), memo.force || 0)); } catch (e) { if (memo.force || (e && FATAL.includes(e.code))) throw e; boxes = []; }
     memo.boxes = boxes;
   }
   // AIに送る前に、全部切り抜けるかを確かめる（黒い画像を読ませない）
   let crops = [];
   if (boxes.length > 1) {
-    for (const b of boxes.slice(0, MULTI_MAX)) crops.push(await cropBox(im, b));
+    const pads = cropPads(boxes);
+    for (let i = 0; i < Math.min(boxes.length, MULTI_MAX); i++) crops.push(await cropBox(im, boxes[i], pads[i]));
     if (crops.some(c => !c)) { boxes = memo.boxes = []; crops = []; }
   }
+  if (memo.force && boxes.length <= 1) throw { code: "nosplit" };
   // 途中で止めたのに切り分けられなかったときは、写真全体を最後まで読む
   if (boxes.length <= 1 && !rs && multi) { say(.4, "写真全体を読んでいます"); await readWhole(false); }
   if (boxes.length <= 1) {
@@ -1567,10 +1592,11 @@ async function onReceiptFile(file, mode = "pick") {
   const status = t => openPanel(`<img class="thumb" src="${thumb}" alt=""><div class="spin"></div><p style="text-align:center;margin:0"><b>${t}</b></p><p class="muted" style="text-align:center">10〜40秒ほどかかります</p>`);
   status(sample ? "レシートを読み取っています…" : "写真を開いています…");
   if (!sample) { draft.full = await shrink(im, 1400, .8).toBlob(); draft.busy = false; draft.manual = true; draft.note = ui().noAI ? "" : "AIの鍵がまだ設定されていないので、写真を見ながら手で入力してください（⚙設定の「🔑 AIの設定」で鍵を入れると、AIが読み取ります）。"; draft.items = [{ name: "", price: 0, cat: catNames()[0] }]; renderDraft(); return; }
-  let ds;
-  try { ds = await analyzeImage(im, mode, p => { if (draft === token) status(p.t + "…"); }); }
-  catch (e) { ds = [failDraft(blankDraft(thumb, await shrink(im, 1400, .8).toBlob()), e)]; }
+  let ds; const memo = {};
+  try { ds = await analyzeImage(im, mode, p => { if (draft === token) status(p.t + "…"); }, memo); }
+  catch (e) { const x = memo.im || im; ds = [failDraft(blankDraft(shrink(x, 240, .6).dataUrl(), await shrink(x, 1400, .8).toBlob()), e)]; }
   if (draft !== token) return;
+  origs.clear(); origs.set(tagDrafts(ds, memo.deg), file);
   draft = ds.shift(); queue = ds;
   renderDraft();
 }
@@ -1614,8 +1640,10 @@ async function runJobs() {
       } else ds = [failDraft(blankDraft("", null), { message: OPEN_ERR, code: "refused" })];
     }
     if (jobsStopped) break;
+    const oid = ds && ds.length ? tagDrafts(ds, memo.deg) : "";
+    const hasOrig = !!(oid && blob && ds.some(d => d.thumb) && await store.putImg("o-" + oid, blob));
     for (const d of ds || []) {
-      d.pid = uid(); d.src = job.name;
+      d.pid = uid(); d.src = job.name; d.hasOrig = hasOrig;
       if (d.full) { if (await store.putImg("p-" + d.pid, d.full)) d.hasPimg = true; delete d.full; }
       delete d.qi; delete d.qn;
       (state.pending = state.pending || []).push(d);
@@ -1671,7 +1699,7 @@ function showDraft(d) {
   if (d && d.pid && d.hasPimg && !d.full) { store.getImg("p-" + d.pid).then(b => { d.full = b || null; draft = d; renderDraft(); }); return; }
   draft = d; renderDraft();
 }
-function dropPending(d) { if (!d || !d.pid) return; state.pending = (state.pending || []).filter(x => x.pid !== d.pid); store.delImgs(["p-" + d.pid]); save(); renderJobBar(); }
+function dropPending(d) { if (!d || !d.pid) return; state.pending = (state.pending || []).filter(x => x.pid !== d.pid); store.delImgs(["p-" + d.pid, ...(d.oid && !state.pending.some(x => x.oid === d.oid) ? ["o-" + d.oid] : [])]); save(); renderJobBar(); }
 
 function openEntry(id) {
   if (String(id).startsWith("loan-")) { const l = (state.loans || []).find(x => "loan-" + x.id === id); if (l) showLoanPerson(l.who); return; }
@@ -1694,7 +1722,7 @@ async function turnDraft(d, deg) {
     const full = b.big ? await shrink(r, 1400, .9).toBlob() : null;
     if (draft !== d) return;
     if (d.pid && full) { if (await store.putImg("p-" + d.pid, full)) d.hasPimg = true; }
-    b.deg = next; d.thumb = shrink(r, 240, .6).dataUrl(); if (full) d.full = full;
+    b.deg = next; d.mdeg = ((d.mdeg || 0) + deg) % 360; d.thumb = shrink(r, 240, .6).dataUrl(); if (full) d.full = full;
     if (d.pid) save();
     if (draft === d) renderDraft();
   } catch (e) { toast("画像を回せませんでした"); }
@@ -1714,6 +1742,72 @@ async function rereadDraft(d) {
   finally { turning = false; d.busy = false; if (draft === d) renderDraft(); }
 }
 
+// ===== ✂ 切り分けて読み直す：元の写真から、枚数を指定してもう一度切り分ける =====
+// 元の写真は確認が終わるまで残す（1枚ずつ読むとき：画面を開いている間だけ／まとめ読み：同じ写真の確認待ちがなくなるまで）
+const origs = new Map();
+function tagDrafts(ds, deg) { const oid = uid(); ds.forEach(d => { d.oid = oid; d.on = ds.length; d.odeg = deg || 0; }); return oid; }
+// 同じ写真から読んだ分が全部そろっているときだけ、切り分け直せる（書き込んだ分と二重にならないように）
+function canResplit(d) {
+  if (!sample || !d || d.id || d.busy || !d.oid || !(origs.has(d.oid) || (d.pid && d.hasOrig))) return false;
+  const n = d.pid ? (state.pending || []).filter(x => x.oid === d.oid).length : 1 + queue.filter(x => x.oid === d.oid).length;
+  return n === d.on;
+}
+function askResplit(d) {
+  openPanel(`<h2>✂ 切り分けて読み直す</h2>
+    <p style="margin-top:0">この写真に写っている<b>レシートは何枚</b>ですか？</p>
+    <p class="muted">クレジットカードの控えなど、同じ買い物の紙は数えません。${d.on > 1 ? `この写真から読んだ${d.on}件の内容は、` : "今の内容は、"}新しい結果に置きかわります。うまく切り分けられなかったときは、前の内容を残します。</p>
+    <div class="row"><button class="btn main" id="rs2">2枚</button><button class="btn main" id="rs3">3枚</button><button class="btn" id="dCancel">やめる</button></div>
+    <p class="muted" style="font-size:12px">4枚以上写っているときは、3枚までの写真に分けて読み込んでください。</p>`);
+  $("rs2").onclick = () => resplit(d, 2); $("rs3").onclick = () => resplit(d, 3);
+  $("dCancel").onclick = () => { if (draft === d) renderDraft(); };
+}
+async function resplit(d, n) {
+  if (turning || !canResplit(d)) return;
+  turning = true; d.busy = true;
+  const show = t => { if (draft === d) openPanel(`<img class="thumb" src="${d.thumb}" alt=""><div class="spin"></div><p style="text-align:center;margin:0"><b>${t}…</b></p><p class="muted" style="text-align:center">10〜40秒ほどかかります</p>`); };
+  show("元の写真を開いています");
+  let ns = null, msg = "";
+  try {
+    const blob = origs.get(d.oid) || await store.getImg("o-" + d.oid);
+    if (!blob) throw { code: "noorig" };
+    let im = await loadImage(blob);
+    // 写真全体の画像を手で回していたら、その向きも使う（切り分けた1枚だけを回した分は使わない）
+    const deg = ((d.odeg || 0) + (d.multi ? 0 : d.mdeg || 0)) % 360;
+    if (deg) im = await rotateImg(im, deg);
+    ns = await analyzeImage(im, "pick", p => show(p.t), { multi: true, force: n });
+    const oid = d.oid; ns.forEach(x => { x.oid = oid; x.on = ns.length; x.odeg = deg; });
+  } catch (e) {
+    ns = null;
+    msg = e && e.code === "nosplit" ? `${n}枚に切り分けられませんでした` : e && e.code === "noorig" ? "元の写真が残っていないので、もう一度読み込んでください" : errMsg(e);
+  } finally { turning = false; d.busy = false; }
+  if (draft !== d) return;
+  if (!ns) { renderDraft(); toast(msg + "（前の内容を残しました）"); return; }
+  const bad = ns.filter(x => x.err).length;
+  if (bad === ns.length) { renderDraft(); toast("切り分けたレシートを読めませんでした（前の内容を残しました）"); return; }
+  if (!bad) { useResplit(d, ns); return; }
+  openPanel(`<h2>✂ ${ns.length}枚のうち${bad}枚を読めませんでした</h2>
+    <p style="margin-top:0">新しい結果を使うと、読めなかった${bad}枚は、画像を見ながら手で入力できます。前の内容に戻すこともできます。</p>
+    <div class="row"><button class="btn main" id="rsUse">新しい結果を使う</button><button class="btn" id="dCancel">前の内容に戻す</button></div>`);
+  $("rsUse").onclick = () => useResplit(d, ns);
+  $("dCancel").onclick = () => { if (draft === d) renderDraft(); };
+}
+async function useResplit(d, ns) {
+  if (turning || draft !== d) return;
+  turning = true;
+  try {
+    if (d.pid) {
+      for (const x of ns) { x.pid = uid(); x.src = d.src; x.hasOrig = true; delete x.qi; delete x.qn; if (x.full && await store.putImg("p-" + x.pid, x.full)) x.hasPimg = true; }
+      if (draft !== d) { store.delImgs(ns.map(x => "p-" + x.pid)); return; }
+      const old = state.pending.filter(x => x.oid === d.oid), at = state.pending.findIndex(x => x.oid === d.oid);
+      const rest = state.pending.filter(x => x.oid !== d.oid); rest.splice(at, 0, ...ns); state.pending = rest;
+      store.delImgs(old.map(x => "p-" + x.pid)); save(); renderJobBar();
+    }
+    queue = [...ns.slice(1), ...queue.filter(x => x.oid !== d.oid)];
+    draft = ns[0]; renderDraft();
+    toast(`${ns.length}枚に切り分けて読み直しました`);
+  } finally { turning = false; }
+}
+
 // PCの広い画面では、左側に読める大きさの画像を出す
 let bigImg = { key: null, url: "" };
 async function showBigImg(d) {
@@ -1731,7 +1825,7 @@ function renderDraft() {
   const cats = [UNSET, ...catNames()];
   d.bag = d.bag || { has: false, price: 0 }; d.tax = d.tax || { amount: 0, incl: true };
   openPanel(`
-    ${d.thumb ? `<div class="dsplit"><div class="dimg"><div class="row" style="justify-content:center;margin-bottom:8px"><button class="btn sm" id="dTurnL">↺ 左に回す</button><button class="btn sm" id="dTurnR">↻ 右に回す</button>${sample && !d.id && !d.whole && d.full instanceof Blob ? `<button class="btn sm" id="dReread">🔄 この向きで読み直す</button>` : ""}</div><img class="thumb" src="${d.thumb}" alt="" id="dThumb" style="cursor:zoom-in">${(d.full || d.hasImg) ? `<p class="muted" style="text-align:center;margin:-6px 0 8px">画像を押すと大きく見られます</p>` : ""}</div><div class="dform">` : ""}
+    ${d.thumb ? `<div class="dsplit"><div class="dimg"><div class="row" style="justify-content:center;margin-bottom:8px"><button class="btn sm" id="dTurnL">↺ 左に回す</button><button class="btn sm" id="dTurnR">↻ 右に回す</button>${sample && !d.id && !d.whole && d.full instanceof Blob ? `<button class="btn sm" id="dReread">🔄 この向きで読み直す</button>` : ""}${canResplit(d) ? `<button class="btn sm" id="dSplit">✂ 切り分けて読み直す</button>` : ""}</div><img class="thumb" src="${d.thumb}" alt="" id="dThumb" style="cursor:zoom-in">${(d.full || d.hasImg) ? `<p class="muted" style="text-align:center;margin:-6px 0 8px">画像を押すと大きく見られます</p>` : ""}</div><div class="dform">` : ""}
     ${!d.id && !d.manual && !d.busy && d.store !== undefined && (d.items || []).length && !d.err ? `<p style="margin:0 0 4px;text-align:right"><button class="repl" id="dReport">⚑ AIの答えを報告</button></p>` : ""}
     <h2>${d.id ? "記録を直す" : d.manual ? (d.thumb ? "手で入力（写真を見ながら）" : "手で入力") : "読み取った内容"}${d.qn > 1 ? `<span class="muted" style="font-weight:400">（${d.qi}/${d.qn}枚目）</span>` : ""}${d.pid ? `<span class="muted" style="font-weight:400">（残り${(state.pending || []).length}件）</span>` : ""}</h2>
     ${d.qn > 1 && d.qi === 1 && !d.whole ? `<p class="note" style="margin:0 0 8px">1枚の写真から${d.qn}枚のレシートを見つけて、1枚ずつ切り分けて読みました。1枚ずつ確かめて書き込んでください。</p>` : ""}
@@ -1786,6 +1880,7 @@ function renderDraft() {
   if ($("dReport")) $("dReport").onclick = () => openReport(`${d.date} ${d.store}\n` + (d.items || []).map(it => `${it.name} ${it.price}円 [${it.cat}]`).join("\n"));
   const sync = () => { d.date = $("dDate").value || todayStr(); d.store = $("dStore").value.trim(); d.pay = $("dPay").value.trim(); };
   if ($("dTurnL")) { $("dTurnL").onclick = () => { sync(); updSum(); turnDraft(d, 270); }; $("dTurnR").onclick = () => { sync(); updSum(); turnDraft(d, 90); }; }
+  if ($("dSplit")) $("dSplit").onclick = () => { if (turning) return; sync(); updSum(); askResplit(d); };
   if ($("dReread")) $("dReread").onclick = e => {
     if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = "もう一度押すと、今の内容を置きかえて読み直します"; return; }
     sync(); updSum(); rereadDraft(d);
@@ -2111,7 +2206,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "10";
+const APP_VER = "11";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2992,7 +3087,7 @@ $("bkIn").onchange = async e => {
       const j = pendingBk; if (!j) return;
       if (jobsRunning) { toast("レシートの読み取りが終わってからにしてください"); return; }
       if ((state.entries.length || (state.pending || []).length) && !$("bkGo").dataset.sure) { $("bkGo").dataset.sure = 1; $("bkGo").textContent = "もう一度押すと、この端末の記録を消して入れ替えます"; return; }
-      await store.delImgs(state.entries.map(x => x.id));
+      await store.delImgs([...state.entries.map(x => x.id), ...(state.pending || []).flatMap(x => ["p-" + x.pid, ...(x.oid ? ["o-" + x.oid] : [])])]);
       state = Object.assign({ dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, jobs: [], pending: [], jobTotal: 0 }, j.state);
       for (const [id, u] of Object.entries(j.images || {})) { try { await store.putImg(id, dataUrlToBlob(u)); } catch (_) {} }
       state.entries.forEach(x => { if (x.hasImg && !(j.images || {})[x.id]) x.hasImg = false; });
