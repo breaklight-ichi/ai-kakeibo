@@ -455,6 +455,8 @@ body.fsXL .navbar b{font-size:17px}
       <p class="muted" id="keyMsg" style="margin:6px 0 0"></p>
       <label class="f">AIの選び方</label>
       <select class="t" id="aiModel"><option value="fast">速さ優先（おすすめ）</option><option value="accurate">正確さ優先（読み間違いが多いとき）</option></select>
+      <p class="muted" style="margin:4px 0 0;font-size:12px">無料の鍵では、正確なAIを使える回数がとても少ないので、「速さ優先」がおすすめです。「速さ優先」でも、レシートを切り分ける場所は、正確なAIから調べます。</p>
+      <details id="useCard" style="margin-top:10px"><summary><b>📊 今日AIに聞いた回数（この端末）</b></summary><div id="useBody"></div></details>
       <details style="margin-top:10px"><summary><b>料金とレシートの扱い</b></summary>
         <table style="margin-top:8px;font-size:13px"><tr><th></th><th>無料のまま</th><th>支払い設定をした場合</th></tr>
           <tr><td>料金</td><td>0円</td><td>1回あたり数円ほど（Googleから請求）</td></tr>
@@ -570,7 +572,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 18</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 19</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -798,14 +800,46 @@ const errMsg = e => limitText(e) || ERR[e && e.code] || "AIでうまく読み取
 const GEM = {
   KEY: "kakeibo-gemini-key",
   MODELS: { fast: ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"], accurate: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"] },
+  LITE: "gemini-3.5-flash-lite", ACC: ["gemini-3.8-flash", "gemini-3.6-flash"], // 軽いAI／正確なAI
   last: null, trail: [], dead: {}, cool: {},
   get() { try { return localStorage.getItem(this.KEY) || ""; } catch (e) { return ""; } },
   set(k) { try { k ? localStorage.setItem(this.KEY, k) : localStorage.removeItem(this.KEY); return true; } catch (e) { return false; } },
   models() { return this.MODELS[(state.ui && state.ui.aiModel) || "fast"] || this.MODELS.fast; }
 };
 const b64 = b => new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = () => ng(r.error); r.readAsDataURL(b); });
-const HEDGE_MS = 25000, FIRST_MS = 90000, IDLE_MS = 60000; // 次のAIにも聞くまで／最初の返事を待つ時間／返事が途中で止まったとみなす時間
-async function geminiOnce(m, key, body, onText, stop, ctl, onFirst) {
+// ===== 今日AIに聞いた回数（この端末で数えた目安。Googleの回数とは、ずれることがある） =====
+const USE = {
+  KEY: "ai-kakeibo-use", KEEP: 10, // KEEP：正確なAIの残りがこの回数以下になったら、場所調べのために残す
+  DEF: { "gemini-3.5-flash-lite": 500, "gemini-3.8-flash": 20, "gemini-3.6-flash": 20 }, // 無料の上限のはじめの目安（2026-11-30 の返事で確認）
+  load() {
+    let d = {}; try { d = JSON.parse(localStorage.getItem(this.KEY) || "{}") || {}; } catch (e) {}
+    const o = v => v && typeof v === "object" && !Array.isArray(v) ? v : {}, now = Date.now();
+    if (!(d.at > now && d.at < now + 26 * 3600000)) return { at: limitReset(now) || now + 86400000, n: {}, no: {}, by: {}, spent: {}, lim: o(d.lim) };
+    return { at: d.at, n: o(d.n), no: o(d.no), by: o(d.by), spent: o(d.spent), lim: o(d.lim) };
+  },
+  edit(f) { const d = this.load(); f(d); try { localStorage.setItem(this.KEY, JSON.stringify(d)); } catch (e) {} if (typeof renderUse === "function") renderUse(); },
+  add(m, use) { this.edit(d => { d.n[m] = (d.n[m] || 0) + 1; const b = d.by[m] = d.by[m] || {}; b[use] = (b[use] || 0) + 1; }); },
+  // 制限で断られた
+  refused(m, lim) {
+    this.edit(d => {
+      d.no[m] = (d.no[m] || 0) + 1;
+      if (lim.kind === "day") { d.spent[m] = d.at; if (lim.value > 0 && /Requests?PerDay/i.test(lim.id)) d.lim[m] = lim.value; }
+      if (lim.kind === "none") { d.spent[m] = d.at; d.lim[m] = 0; }
+    });
+  },
+  ok(m) { if (this.load().spent[m]) this.edit(d => { delete d.spent[m]; }); },
+  clear() { try { localStorage.removeItem(this.KEY); } catch (e) {} if (typeof renderUse === "function") renderUse(); },
+  // 上限の目安。上限を超えても使えているときは、上限が違うとみなして null（分からない）
+  limit(d, m) { const l = m in d.lim ? d.lim[m] : this.DEF[m]; return l === undefined || (d.n[m] || 0) - (d.no[m] || 0) > l ? null : l; },
+  left(d, m) { if (d.spent[m] > Date.now()) return 0; const l = this.limit(d, m); return l === null ? Infinity : Math.max(0, l - ((d.n[m] || 0) - (d.no[m] || 0))); },
+  accLeft(d = this.load()) { return GEM.ACC.reduce((a, m) => a + this.left(d, m), 0); },
+  low() { return this.accLeft() <= this.KEEP; },
+  isSpent(m) { return this.load().spent[m] > Date.now(); },
+  text() { const d = this.load(); return "この端末の今日の回数 " + GEM.MODELS.fast.map(m => `${m.replace("gemini-", "")}:${d.n[m] || 0}${d.no[m] ? `(断られた${d.no[m]})` : ""}`).join("、"); }
+};
+GEM.cool = { ...USE.load().spent }; // 1日の上限に達したAIは、開き直してもあと回しにする
+const HEDGE_MS = 45000, FIRST_MS = 90000, IDLE_MS = 60000; // 次のAIにも聞くまで／最初の返事を待つ時間／返事が途中で止まったとみなす時間
+async function geminiOnce(m, key, body, onText, stop, ctl, onFirst, use) {
   let gotFirst = false, stopped = false, late = false, guard = 0;
   const arm = ms => { clearTimeout(guard); guard = setTimeout(() => { late = true; ctl.abort(); }, ms); };
   arm(FIRST_MS);
@@ -817,7 +851,8 @@ async function geminiOnce(m, key, body, onText, stop, ctl, onFirst) {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:streamGenerateContent?alt=sse`, {
         method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body)
       });
-    } catch (e) { return lost(); }
+    } catch (e) { const r = lost(); if (r.err.code !== "offline") USE.add(m, use); return r; } // つながらなかったときは数えない
+    USE.add(m, use);
     if (!res.ok) return { status: res.status, errText: await res.text().catch(() => "") };
     let text = "", buf = "", blocked = false;
     const take = line => {
@@ -842,15 +877,21 @@ async function geminiOnce(m, key, body, onText, stop, ctl, onFirst) {
   } finally { clearTimeout(guard); }
 }
 // tier が "default" のときは、設定に関係なく正確なAIから使う（場所調べなど）。info には、使ったAIと、うまくいかなかったAIを入れる
-async function geminiCall(body, onText, stop, tier, info) {
+async function geminiCall(body, onText, stop, tier, info, use = "other") {
   const key = GEM.get(); if (!key) throw { code: "no_key" };
+  // 正確なAIの残りが少ないときは、場所調べのために残す
+  if (tier === "default" && use !== "locate" && USE.low()) tier = undefined;
+  // 「速さ優先」の読み取りでは、正確なAIの回数を節約する
+  const saving = tier !== "default" && GEM.models() === GEM.MODELS.fast;
   const trail = []; GEM.trail = trail; if (info) info.trail = trail;
   // 混んでいた・返事がなかったAIは、1分間あと回しにする（毎回同じAIで待たされないように）
   const now = Date.now(), usable = (tier === "default" ? GEM.MODELS.accurate : GEM.models()).filter((x, i, l) => !GEM.dead[x] || l.every(y => GEM.dead[y]));
-  const list = [...usable.filter(x => !(GEM.cool[x] > now)), ...usable.filter(x => GEM.cool[x] > now)];
+  let list = [...usable.filter(x => !(GEM.cool[x] > now)), ...usable.filter(x => GEM.cool[x] > now)];
+  if (saving && usable.includes(GEM.LITE) && !USE.isSpent(GEM.LITE)) list = [GEM.LITE, ...list.filter(x => x !== GEM.LITE)]; // 少し混んだだけなら、軽いAIから聞く
   const RANK = ["busy", "slow", "rate_limited", "offline", "refused", "model"]; // いくつか失敗したときに伝える理由の順
   return new Promise((ok, ng) => {
-    const ctls = new Set(), fails = []; let next = 0, live = 0, done = false, first = false, leader = "", timer = 0;
+    const ctls = new Set(), fails = []; let next = 0, live = 0, done = false, first = false, leader = "", timer = 0, again = false;
+    const fail = () => { const code = RANK.find(c => fails.some(f => f.fail === c)) || "busy"; finish(ng, { code, ...(code === "rate_limited" ? limitSum(fails) : {}) }); };
     const finish = (f, v) => { if (done) return; done = true; clearTimeout(timer); ctls.forEach(c => c.abort()); f(v); };
     const note = t => { if (typeof aiNote === "function") aiNote(t); };
     const start = () => {
@@ -861,12 +902,20 @@ async function geminiCall(body, onText, stop, tier, info) {
         if (done) return; live--;
         if (r.text !== undefined) { if (info) info.model = m; finish(ok, r.text); return; }
         if (r.fatal) { finish(ng, { code: r.fatal }); return; }
+        if (saving && m === GEM.LITE) {
+          if (r.fail === "busy" && !again) { // 混んでいるときは、正確なAIへ進む前に、軽いAIへもう一度だけ聞く
+            again = true; list.splice(next, 0, m); note("軽いAIが混んでいるので、3秒待ってもう一度聞きます"); setTimeout(start, 3000); return;
+          }
+          // すぐ直りそうな失敗なら、残り少ない正確なAIは使わない（軽いAIの1日の回数がないときは使う）
+          if ((["busy", "slow"].includes(r.fail) || (r.fail === "rate_limited" && r.lim && r.lim.kind === "minute")) && USE.low()) { fails.push(r); fail(); return; }
+        }
         fails.push(r);
         // 返事を書き始めていたAIが失敗したら、ほかのAIが遅いときに、また次のAIへ聞けるようにする
         if (leader === m) { leader = ""; first = false; }
-        if (!live || !first) { if (next < list.length) { note(r.fail === "rate_limited" ? "このAIは上限に達したので、別のAIに聞いています" : "AIが混んでいるので、別のAIに聞いています"); start(); } else if (!live) { const code = RANK.find(c => fails.some(f => f.fail === c)) || "busy"; finish(ng, { code, ...(code === "rate_limited" ? limitSum(fails) : {}) }); } }
+        if (!live || !first) { if (next < list.length) { note(r.fail === "rate_limited" ? "このAIは上限に達したので、別のAIに聞いています" : "AIが混んでいるので、別のAIに聞いています"); start(); } else if (!live) fail(); }
       });
-      if (next < list.length) timer = setTimeout(() => { if (!done && !first) { note("返事が遅いので、別のAIにも聞いています"); start(); } }, HEDGE_MS);
+      // 返事が遅いときは次のAIにも聞く。ただし、軽いAIが遅いだけでは、正確なAIの回数を使わない
+      if (next < list.length && !(saving && m === GEM.LITE)) timer = setTimeout(() => { if (!done && !first) { note("返事が遅いので、別のAIにも聞いています"); start(); } }, HEDGE_MS);
     };
     const run = async m => {
       const ctl = new AbortController(); ctls.add(ctl);
@@ -874,19 +923,19 @@ async function geminiCall(body, onText, stop, tier, info) {
       const cool = until => { GEM.cool[m] = until || Date.now() + 60000; };
       const onFirst = () => { first = true; if (!leader) leader = m; };
       const say = onText ? t => { if (!done && leader === m) onText(t); } : null;
-      const go = b => geminiOnce(m, key, b, say, stop, ctl, onFirst);
+      const go = b => geminiOnce(m, key, b, say, stop, ctl, onFirst, use);
       try {
         let r = await go(body);
         if (r.status === 400 && body.generationConfig && body.generationConfig.thinkingConfig && !/API_KEY_INVALID|API key not valid/i.test(r.errText || "")) {
           const b2 = JSON.parse(JSON.stringify(body)); delete b2.generationConfig.thinkingConfig; r = await go(b2);
         }
-        if (r.text) return { text: r.text };
+        if (r.text) { USE.ok(m); return { text: r.text }; }
         const t = r.errText || "", msg = (t.match(/"message":\s*"([^"]{0,80})/) || [])[1] || "", lim = r.status === 429 ? limitInfo(t) : null;
         if (!(r.err && r.err.code === "cancelled")) log(`${r.status || (r.err && r.err.code)}${lim ? limitTag(lim) : ""}${msg ? " " + msg : ""}`);
         if (r.err) { if (r.err.code === "slow") cool(); return { fail: r.err.code }; }
         if (r.status === 404) { GEM.dead[m] = 1; return { fail: "model" }; }
         // 1日の上限・上限0のAIは、戻るまであと回しにする（ほかが全部だめなときだけ試す）
-        if (r.status === 429) { cool(lim.kind === "day" ? limitReset() : lim.kind === "none" ? Date.now() + 86400000 : lim.wait ? Date.now() + lim.wait * 1000 : 0); return { fail: "rate_limited", lim }; }
+        if (r.status === 429) { USE.refused(m, lim); cool(lim.kind === "day" ? limitReset() : lim.kind === "none" ? Date.now() + 86400000 : lim.wait ? Date.now() + lim.wait * 1000 : 0); return { fail: "rate_limited", lim }; }
         if (r.status === 503 || r.status === 500) { cool(); return { fail: "busy" }; }
         if (/API_KEY_INVALID|API key not valid|invalid api key/i.test(t)) return { fatal: "bad_key" };
         if (r.status === 401 || r.status === 403) return { fatal: "key_denied" };
@@ -905,7 +954,7 @@ async function gemText(prompt, opts = {}) {
 gemText.json = async (prompt, opts = {}) => {
   const parts = [{ text: prompt }];
   for (const im of [].concat(opts.images || [])) parts.push({ inline_data: { mime_type: im.type || "image/jpeg", data: await b64(im) } });
-  const txt = await geminiCall({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "low" } } }, null, opts.stopWhen, opts.modelTier, opts.info);
+  const txt = await geminiCall({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "low" } } }, null, opts.stopWhen, opts.modelTier, opts.info, opts.use);
   try { return JSON.parse(txt); } catch (e) { if (opts.stopWhen && opts.stopWhen(txt)) throw { code: "stopped", text: txt }; const m = txt.match(/[\[{][\s\S]*[\]}]/); if (m) { try { return JSON.parse(m[0]); } catch (e2) {} } throw { code: "invalid_json" }; }
 };
 gemText.test = async () => !!(await geminiCall({ contents: [{ role: "user", parts: [{ text: "「OK」とだけ返してください。" }] }] }));
@@ -1028,7 +1077,7 @@ async function readReceipt(blob, single, stopMulti, stopTurn, opt = {}) {
 {"count":1,"top":"up","receipts":[{"date":"2026-10-31","store":"○○スーパー","items":[{"raw":"ｷﾞｭｳﾆｭｳ","name":"牛乳","price":178,"disc":20,"cat":"${cats[0]}","guess":false}],"bill_discount":0,"bag":{"has":false,"price":0},"tax":{"amount":13,"included":true},"total":178,"payment":"現金"}]}`;
   const stop = h => !!h && ((stopTurn && h.deg > 0) || (stopMulti && h.count > 1));
   let res;
-  try { res = await sample.json(prompt, { images: [blob], ...opt, ...(stopMulti || stopTurn ? { stopWhen: t => stop(readHead(t)) } : {}) }); }
+  try { res = await sample.json(prompt, { images: [blob], use: single ? "crop" : "whole", ...opt, ...(stopMulti || stopTurn ? { stopWhen: t => stop(readHead(t)) } : {}) }); }
   catch (e) {
     const h = e && e.code === "stopped" && readHead(e.text || ""); if (!h) throw e;
     throw stopTurn && h.deg ? { code: "turn", deg: h.deg } : { code: "multi", count: h.count };
@@ -1617,7 +1666,8 @@ async function locateReceipts(im, { count = 0, force = 0, strict = false, dbg = 
   for (let k = 0; k < 2; k++) {
     const info = {};
     try {
-      const r = await timed(k ? "場所の確かめ" : "場所調べ", () => sample.json(LOCATE_ASK[k](hint), { images: [blob], modelTier: "default", info }));
+      const r = await timed(k ? "場所の確かめ" : "場所調べ", () => sample.json(LOCATE_ASK[k](hint), { images: [blob], modelTier: "default", info, use: "locate" }));
+      if (typeof GEM !== "undefined" && info.model === GEM.LITE) dbg.weak = true; // 正確なAIを使えず、軽いAIで調べた
       const list = r && r.receipts; ans[k] = fixBoxes(list);
       dbg.push(`場所${k + 1}[${info.model || "-"}] ${boxNums(list)} → ${ans[k] ? `${ans[k].length}枚${ans[k].length && oddBoxes(ans[k], im) ? "・形がおかしい" : ""}` : "使えない"}`);
     } catch (e) {
@@ -2038,7 +2088,7 @@ async function rereadDraft(d) {
   turning = true; d.busy = true;
   openPanel(`<img class="thumb" src="${d.thumb}" alt=""><div class="spin"></div><p style="text-align:center;margin:0"><b>この向きで読み直しています…</b></p><p class="muted" style="text-align:center">10〜40秒ほどかかります</p>`);
   try {
-    const r = await readReceipt(d.full, !!d.multi);
+    const r = await readReceipt(d.full, !!d.multi, false, false, { use: "reread" });
     if (draft !== d) return;
     delete d.err; delete d.manual; fillDraft(d, r[0]);
     d.note = r.length > 1 ? "この画像には何枚かのレシートが写っていたので、1枚目だけ読み直しました。" : "";
@@ -2050,8 +2100,14 @@ async function rereadDraft(d) {
 // ===== ✂ 切り分けて読み直す：元の写真から、枚数を指定してもう一度切り分ける =====
 // 元の写真は確認が終わるまで残す（1枚ずつ読むとき：画面を開いている間だけ／まとめ読み：同じ写真の確認待ちがなくなるまで）
 const origs = new Map();
-const dbgText = memo => `版${typeof APP_VER === "undefined" ? "試作" : APP_VER} / ${(memo.dbg || []).join(" / ")}`.slice(0, 3000);
-function tagDrafts(ds, memo) { const oid = uid(); ds.forEach(d => { d.oid = oid; d.on = ds.length; d.odeg = memo.deg || 0; d.dbg = dbgText(memo); }); return oid; }
+const dbgText = memo => `版${typeof APP_VER === "undefined" ? "試作" : APP_VER} / ${(memo.dbg || []).join(" / ")}`.slice(0, 2800) + (typeof USE === "undefined" ? "" : ` / ${USE.text()}`);
+// 正確なAIが使えず、軽いAIで場所を調べたときは、よく確かめてもらう
+function weakNote(ds, memo) {
+  if (!memo.dbg || !memo.dbg.weak || !ds.length) return;
+  const out = typeof USE !== "undefined" && USE.accLeft() === 0;
+  ds[0].note = `${out ? `正確なAIの今日の回数がなくなった可能性があるため（${whenText(USE.load().at)}に戻ります）` : "正確なAIが使えなかったため"}、軽いAIで場所を調べました。切り分けをまちがえやすいので、レシートの枚数と金額をよく確かめてください。${ds[0].note ? " " + ds[0].note : ""}`;
+}
+function tagDrafts(ds, memo) { weakNote(ds, memo); const oid = uid(); ds.forEach(d => { d.oid = oid; d.on = ds.length; d.odeg = memo.deg || 0; d.dbg = dbgText(memo); }); return oid; }
 // 同じ写真から読んだ分が全部そろっているときだけ、切り分け直せる（書き込んだ分と二重にならないように）
 function canResplit(d) {
   if (!sample || !d || d.id || d.busy || !d.oid || !(origs.has(d.oid) || (d.pid && d.hasOrig))) return false;
@@ -2081,6 +2137,7 @@ async function resplit(d, n) {
     const deg = ((d.odeg || 0) + (d.multi ? 0 : d.mdeg || 0)) % 360;
     if (deg) im = await rotateImg(im, deg);
     ns = await analyzeImage(im, "pick", p => show(p.t), memo);
+    weakNote(ns, memo);
     const oid = d.oid; ns.forEach(x => { x.oid = oid; x.on = ns.length; x.odeg = deg; x.dbg = dbgText(memo); });
   } catch (e) {
     ns = null;
@@ -2450,7 +2507,23 @@ $("histBack").onclick = () => histMove(-1);
 $("histFwd").onclick = () => histMove(1);
 $("bigSw").onclick = () => { resetSplit(); if (tab === "home") ui().big = !ui().big; else ui().topBig = !ui().topBig; save(); applyLayout(); if (tab === "chart") renderCharts(); };
 // ===== 🔑 AIの設定 =====
+const USE_NAME = { whole: "写真全体を読む", crop: "切り分けた1枚を読む", locate: "場所を調べる", reread: "読み直し", other: "そのほか" };
+function renderUse() {
+  const el = $("useBody"); if (!el) return;
+  const d = USE.load(), ms = GEM.MODELS.fast, name = m => m.replace("gemini-", "").replace("-flash-lite", " Flash-Lite").replace("-flash", " Flash");
+  const sum = {}; ms.forEach(m => Object.entries(d.by[m] || {}).forEach(([k, v]) => { const n = k in USE_NAME ? k : "other"; sum[n] = (sum[n] || 0) + (Number(v) || 0); }));
+  const left = USE.accLeft(d);
+  el.innerHTML = `<table style="margin-top:8px;font-size:13px"><tr><th>AI</th><th>聞いた回数</th><th>1日の上限の目安</th></tr>${ms.map(m => {
+      const l = USE.limit(d, m), out = d.spent[m] > Date.now();
+      return `<tr><td>${esc(name(m))}<br><span class="muted">${m === GEM.LITE ? "軽いAI" : "正確なAI"}</span></td><td style="text-align:right"><b>${d.n[m] || 0}</b>回${d.no[m] ? `<br><span class="muted">うち断られた${d.no[m]}回</span>` : ""}</td><td style="text-align:right">${l === null ? "分からない" : l + "回"}${out ? `<br><b style="color:var(--warn)">使い切った</b>` : ""}</td></tr>`;
+    }).join("")}</table>
+    ${Object.keys(sum).length ? `<p style="margin:8px 0 0;font-size:13px"><b>使い道：</b>${Object.keys(USE_NAME).filter(k => sum[k]).map(k => `${USE_NAME[k]} ${sum[k]}回`).join("・")}</p>` : ""}
+    ${left <= USE.KEEP ? `<p class="note" style="margin:8px 0 0">${left ? `正確なAIの残りが少なくなっています（この端末の目安で、あと${left}回）。残りは、切り分ける場所を調べるために優先して使います。` : "正確なAIの今日の回数がなくなった可能性があります。場所調べに軽いAIを使うと、切り分けをまちがえやすくなるかもしれません。"}</p>` : ""}
+    <p class="muted" style="margin:8px 0 0;font-size:12px">${esc(whenText(d.at))}に、0回に戻ります。この端末だけで数えた目安です。ほかの端末や、同じプロジェクトを使うほかのアプリの分は入りません。「断られた」は、制限に達してAIが答えなかった回数です。数え始めたのは版19からです。正しい使用状況は、Google AI Studio で確かめてください。</p>`;
+}
+$("useCard").addEventListener("toggle", renderUse);
 function keyStatus() {
+  renderUse();
   const k = GEM.get(), el = $("keyState"); if (!el) return;
   el.className = "keystate " + (k ? "ok" : "ng");
   el.textContent = k ? `✓ 鍵は設定済みです（末尾 …${k.slice(-4)}）` : "まだ鍵が設定されていません";
@@ -2482,7 +2555,7 @@ $("keySave").onclick = async () => {
   const old = GEM.get();
   if (!GEM.set(k)) { $("keyMsg").textContent = "この端末に保存できませんでした（プライベートモードでは保存できません）。"; return; }
   $("keySave").disabled = true; $("keyMsg").textContent = "Geminiにつながるか試しています…";
-  if (k !== old) { GEM.cool = {}; GEM.dead = {}; delete state.limitUntil; save(); }
+  if (k !== old) { GEM.cool = {}; GEM.dead = {}; USE.clear(); delete state.limitUntil; save(); }
   try { await gemText.test(); if (ui().noAI) { delete ui().noAI; save(); } $("keyInput").value = ""; $("keyMsg").textContent = "✓ つながりました！AIでレシートを読めます。"; }
   catch (e) { const ng = e && (e.code === "bad_key" || e.code === "key_denied"); if (ng) GEM.set(old); else $("keyInput").value = ""; $("keyMsg").textContent = (limitText(e) || ERR[e && e.code] || "うまくいきませんでした。") + (ng ? "" : "（鍵は保存しました。つながったときに、レシートを読んで試してください）"); }
   finally { $("keySave").disabled = false; refreshAI(); if (sample && (state.jobs || []).length) runJobs(); }
@@ -2535,7 +2608,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "18";
+const APP_VER = "19";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
