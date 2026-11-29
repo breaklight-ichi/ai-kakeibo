@@ -249,6 +249,10 @@ select.unset{border-color:var(--warn);color:var(--warn);font-weight:700}
 #splash .sp-b{position:absolute;bottom:calc(36px + env(safe-area-inset-bottom));margin:0;font-size:20px;font-weight:800;letter-spacing:.32em;color:var(--ink);animation:spIn 1s .3s ease-out both}
 @keyframes spIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){#splash .sp-c,#splash .sp-b{animation:none}}
+#jobBar .t{position:relative;overflow:hidden}#jobBar .t i{transition:width .5s}
+#jobBar .t.moving::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 45%,transparent),transparent);animation:jobmove 1.6s linear infinite}
+@keyframes jobmove{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@media (prefers-reduced-motion:reduce){#jobBar .t.moving::after{animation:none;opacity:.4}}
 .nseg{display:flex;gap:0;margin:0 0 10px;border:1px solid var(--line);border-radius:999px;overflow:hidden;width:max-content}.nseg button{border:0;background:none;font:inherit;font-size:14px;padding:6px 16px;cursor:pointer;color:var(--sub)}.nseg button.on{background:var(--accent);color:var(--accent-ink);font-weight:700}
 .nsec{margin:12px 0 4px;font-weight:700;font-size:14px}.nrow{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px dashed var(--line)}.nrow .nm{flex:1;min-width:0}.nrow .nm small{display:block;color:var(--sub);font-size:12px;line-height:1.4}.nrow .v{text-align:right;font-weight:700;white-space:nowrap}.nrow .v small{display:block;font-weight:400;color:var(--sub);font-size:12px}
 .ntot{display:flex;justify-content:space-between;font-weight:700;font-size:17px;padding:10px 0 4px}.nbar{display:flex;height:18px;border-radius:6px;overflow:hidden;background:var(--line);margin:6px 0}.nbar i{display:block;height:100%}
@@ -517,7 +521,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 6</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 7</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -633,15 +637,15 @@ const errMsg = e => ERR[e && e.code] || "AIでうまく読み取れませんで�
 const GEM = {
   KEY: "kakeibo-gemini-key",
   MODELS: { fast: ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"], accurate: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"] },
-  last: null, trail: [], dead: {},
+  last: null, trail: [], dead: {}, cool: {},
   get() { try { return localStorage.getItem(this.KEY) || ""; } catch (e) { return ""; } },
   set(k) { try { k ? localStorage.setItem(this.KEY, k) : localStorage.removeItem(this.KEY); return true; } catch (e) { return false; } },
   models() { return this.MODELS[(state.ui && state.ui.aiModel) || "fast"] || this.MODELS.fast; }
 };
 const b64 = b => new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = () => ng(r.error); r.readAsDataURL(b); });
-async function geminiOnce(m, key, body, onText) {
-  const ctl = new AbortController(); let gotFirst = false;
-  const guard = setTimeout(() => { if (!gotFirst) ctl.abort(); }, 90000);
+async function geminiOnce(m, key, body, onText, stop, wait) {
+  const ctl = new AbortController(); let gotFirst = false, stopped = false;
+  const guard = setTimeout(() => { if (!gotFirst) ctl.abort(); }, wait || 90000);
   const t0 = Date.now(); let tFirst = 0;
   try {
     let res;
@@ -659,11 +663,12 @@ async function geminiOnce(m, key, body, onText) {
         if (!c) { if (d.promptFeedback && d.promptFeedback.blockReason) blocked = true; return; }
         (c.content && c.content.parts || []).forEach(pt => { if (pt.text && !pt.thought) { if (!tFirst) { tFirst = Date.now(); gotFirst = true; } text += pt.text; } });
         if (onText) onText(text);
+        if (stop && stop(text)) stopped = true;
       } catch (e) {}
     };
     if (res.body && res.body.getReader) {
       const rd = res.body.getReader(), dec = new TextDecoder();
-      try { for (;;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(take); } }
+      try { for (;;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(take); if (stopped) { rd.cancel().catch(() => {}); break; } } }
       catch (e) { return { err: ctl.signal.aborted ? { code: "slow" } : { code: "offline" } }; }
       take(buf);
     } else (await res.text()).split(/\r?\n/).forEach(take);
@@ -672,22 +677,27 @@ async function geminiOnce(m, key, body, onText) {
     return { text };
   } finally { clearTimeout(guard); }
 }
-async function geminiCall(body, onText) {
+async function geminiCall(body, onText, stop) {
   const key = GEM.get(); if (!key) throw { code: "no_key" };
   let last = null; GEM.trail = [];
-  for (const m of GEM.models().filter((x, i, l) => !GEM.dead[x] || l.every(y => GEM.dead[y]))) {
-    let r = await geminiOnce(m, key, body, onText);
+  // 混んでいた・返事がなかったAIは、1分間あと回しにする（毎回同じAIで待たされないように）
+  const now = Date.now(), usable = GEM.models().filter((x, i, l) => !GEM.dead[x] || l.every(y => GEM.dead[y]));
+  const list = [...usable.filter(x => !(GEM.cool[x] > now)), ...usable.filter(x => GEM.cool[x] > now)];
+  const busyNow = m => { GEM.cool[m] = Date.now() + 60000; if (m !== list[list.length - 1] && typeof aiNote === "function") aiNote("AIが混んでいるので、別のAIに切り替えました"); };
+  for (const m of list) {
+    const wait = m === list[list.length - 1] ? 90000 : 45000;
+    let r = await geminiOnce(m, key, body, onText, stop, wait);
     if (r.status === 400 && body.generationConfig && body.generationConfig.thinkingConfig && !/API_KEY_INVALID|API key not valid/i.test(r.errText || "")) {
-      const b2 = JSON.parse(JSON.stringify(body)); delete b2.generationConfig.thinkingConfig; r = await geminiOnce(m, key, b2, onText);
+      const b2 = JSON.parse(JSON.stringify(body)); delete b2.generationConfig.thinkingConfig; r = await geminiOnce(m, key, b2, onText, stop, wait);
     }
     if (r.text) return r.text;
     const msg = ((r.errText || "").match(/"message":\s*"([^"]{0,80})/) || [])[1] || "";
     GEM.trail.push(`${m.replace("gemini-", "")}:${r.status || (r.err && r.err.code)}${msg ? " " + msg : ""}`);
-    if (r.err) { if (r.err.code === "slow") { last = r.err; continue; } throw r.err; }
+    if (r.err) { if (r.err.code === "slow") { busyNow(m); last = r.err; continue; } throw r.err; }
     const t = r.errText || "";
     if (r.status === 404) { GEM.dead[m] = 1; last = { code: "model" }; continue; }
-    if (r.status === 429) { last = { code: "rate_limited" }; continue; }
-    if (r.status === 503 || r.status === 500) { last = { code: "busy" }; continue; }
+    if (r.status === 429) { busyNow(m); last = { code: "rate_limited" }; continue; }
+    if (r.status === 503 || r.status === 500) { busyNow(m); last = { code: "busy" }; continue; }
     if (/API_KEY_INVALID|API key not valid|invalid api key/i.test(t)) throw { code: "bad_key" };
     if (r.status === 401 || r.status === 403) throw { code: "key_denied" };
     if (r.status === 400) throw { code: "image_rejected" };
@@ -703,8 +713,8 @@ async function gemText(prompt, opts = {}) {
 gemText.json = async (prompt, opts = {}) => {
   const parts = [{ text: prompt }];
   for (const im of [].concat(opts.images || [])) parts.push({ inline_data: { mime_type: im.type || "image/jpeg", data: await b64(im) } });
-  const txt = await geminiCall({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "low" } } });
-  try { return JSON.parse(txt); } catch (e) { const m = txt.match(/[\[{][\s\S]*[\]}]/); if (m) { try { return JSON.parse(m[0]); } catch (e2) {} } throw { code: "invalid_json" }; }
+  const txt = await geminiCall({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "low" } } }, null, opts.stopWhen);
+  try { return JSON.parse(txt); } catch (e) { if (opts.stopWhen && opts.stopWhen(txt)) throw { code: "multi" }; const m = txt.match(/[\[{][\s\S]*[\]}]/); if (m) { try { return JSON.parse(m[0]); } catch (e2) {} } throw { code: "invalid_json" }; }
 };
 gemText.test = async () => !!(await geminiCall({ contents: [{ role: "user", parts: [{ text: "「OK」とだけ返してください。" }] }] }));
 function refreshAI() {
@@ -780,7 +790,9 @@ function migrateBank() {
   }));
 }
 
-async function readReceipt(blob, single) {
+// 返事の先頭の "count" が2以上なら true（写真全体を最後まで読まずに、切り分けに進むため）
+const isMulti = t => { const m = /^\s*\{\s*"count"\s*:\s*(\d+)\s*[,}]/.exec(t); return !!m && +m[1] > 1; };
+async function readReceipt(blob, single, stopMulti) {
   const cats = catNames();
   const prompt = `添付の画像は買い物のレシートです。家計簿に書き込むために内容を読み取ってください。${single ? "\nこの画像は、何枚か並べて撮った写真から1枚分を切り抜いたものです。真ん中に大きく写っている1枚だけを読み、端に少し写り込んだとなりのレシートは無視して、receipts には1件だけ入れてください。" : ""}
 1枚の画像に複数のレシートが並んで写っていることがあります。その場合はレシートごとに分けて、左上から順に receipts に入れてください（品目を別のレシートと混ぜないこと）。
@@ -802,9 +814,9 @@ async function readReceipt(blob, single) {
 - total はレシートの合計（お支払い金額）。お預かり・お釣りは入れない。
 - payment は支払い方法（現金・クレジット・電子マネー・QRなど。不明なら空文字）。
 - レシートではない、または読めない画像なら {"error":"理由"} だけを返す。一部のレシートだけ読めない場合は、読めたものだけを返す。
-次のJSONだけを返してください（レシートが1枚でも receipts の配列にする）:
-{"receipts":[{"date":"2026-10-31","store":"○○スーパー","items":[{"raw":"ｷﾞｭｳﾆｭｳ","name":"牛乳","price":178,"disc":20,"cat":"${cats[0]}","guess":false}],"bill_discount":0,"bag":{"has":false,"price":0},"tax":{"amount":13,"included":true},"total":178,"payment":"現金"}]}`;
-  const res = await sample.json(prompt, { images: [blob] });
+次のJSONだけを返してください（count は読み取るレシートの枚数で、必ずいちばん最初に書く。レシートが1枚でも receipts の配列にする）:
+{"count":1,"receipts":[{"date":"2026-10-31","store":"○○スーパー","items":[{"raw":"ｷﾞｭｳﾆｭｳ","name":"牛乳","price":178,"disc":20,"cat":"${cats[0]}","guess":false}],"bill_discount":0,"bag":{"has":false,"price":0},"tax":{"amount":13,"included":true},"total":178,"payment":"現金"}]}`;
+  const res = await sample.json(prompt, { images: [blob], ...(stopMulti ? { stopWhen: isMulti } : {}) });
   if (!res || res.error) throw { code: "refused", message: res && res.error };
   const list = Array.isArray(res.receipts) ? res.receipts : Array.isArray(res) ? res : [res];
   if (!list.length) throw { code: "refused", message: "レシートが見つかりませんでした" };
@@ -1358,14 +1370,27 @@ const fillDraft = (d, r) => { Object.assign(d, r, { busy: false }); if (!d.items
 const FATAL = ["no_key", "bad_key", "key_denied", "rate_limited", "offline"];
 // 1枚の写真を読んで、レシートごとの下書きを返す
 // mode: "camera"＝アプリ内で撮影（1枚ずつ）、"pick"＝カメラアプリで撮った写真（3枚までまとめ読み）
-async function analyzeImage(im, mode, status) {
+// status({ f: 0〜1の進み具合, t: 説明 })。memo を渡すと、途中で止まっても終わった分は読み直さない
+async function analyzeImage(im, mode, status, memo = {}) {
+  const say = (f, t) => status && status({ f, t });
+  const timed = async (name, fn) => { const t0 = Date.now(); try { return await fn(); } finally { (memo.log = memo.log || []).push({ name, sec: (Date.now() - t0) / 1000 }); } };
   const whole = blankDraft(shrink(im, 240, .6).dataUrl(), await shrink(im, 1400, .8).toBlob());
   // 速さのため、まず写真全体を1回だけ読む（ほとんどは1枚なので、これで終わり）。
   // 「写真から」で2枚以上写っていたときだけ、位置を調べて1枚ずつ切り分けて読み直す（従来どおりの正確さ）
-  let rs = null, err = null;
-  try { rs = await readReceipt(await shrink(im, 2400, .85).toBlob()); } catch (e) { if (e && FATAL.includes(e.code)) throw e; err = e; }
-  let boxes = [];
-  if (mode === "pick" && rs && rs.length > 1) { status && status(0, rs.length); try { boxes = await locateReceipts(await shrink(im, 1600, .85).toBlob()); } catch (e) { if (e && FATAL.includes(e.code)) throw e; boxes = []; } }
+  let rs = memo.rs || null, err = null, multi = !!memo.multi;
+  const readWhole = async stop => {
+    try { rs = memo.rs = await timed("写真全体", async () => readReceipt(await shrink(im, 2400, .85).toBlob(), false, stop)); }
+    catch (e) { if (e && e.code === "multi") { multi = memo.multi = true; return; } if (e && FATAL.includes(e.code)) throw e; err = e; }
+  };
+  if (!rs && !multi) { say(.05, "写真を調べています"); await readWhole(mode === "pick"); }
+  let boxes = memo.boxes || [];
+  if (mode === "pick" && !memo.boxes && (multi || (rs && rs.length > 1))) {
+    say(.2, "レシートが2枚以上あるので、場所を調べています");
+    try { boxes = await timed("場所調べ", async () => locateReceipts(await shrink(im, 1600, .85).toBlob())); } catch (e) { if (e && FATAL.includes(e.code)) throw e; boxes = []; }
+    memo.boxes = boxes;
+  }
+  // 途中で止めたのに切り分けられなかったときは、写真全体を最後まで読む
+  if (boxes.length <= 1 && !rs && multi) { say(.4, "写真全体を読んでいます"); await readWhole(false); }
   if (boxes.length <= 1) {
     if (rs) {
       fillDraft(whole, rs[0]);
@@ -1374,17 +1399,25 @@ async function analyzeImage(im, mode, status) {
     return [whole];
   }
   const over = boxes.length > MULTI_MAX; boxes = boxes.slice(0, MULTI_MAX);
-  const out = [];
-  for (let i = 0; i < boxes.length; i++) {
-    status && status(i + 1, boxes.length);
-    const c = await cropBox(im, boxes[i]);
+  // 切り分けた分（3枚まで）は同時に読む。順番は左上からのまま
+  const out = memo.out = memo.out || [], n = boxes.length;
+  const step = () => { const k = out.filter(Boolean).length; say(.35 + .6 * k / n, `${n}枚のレシートを同時に読んでいます（${k}/${n}枚 読み終わり）`); };
+  step();
+  const res = await Promise.allSettled(boxes.map(async (b, i) => {
+    if (out[i]) return;
+    const c = await cropBox(im, b);
     const d = blankDraft(shrink(c, 240, .6).dataUrl(), await shrink(c, 1400, .8).toBlob());
-    try { const rs = await readReceipt(await shrink(c, 2400, .9).toBlob(), true); fillDraft(d, rs[0]); }
-    catch (e) { if (e && FATAL.includes(e.code)) throw e; failDraft(d, e, "\nこの1枚だけ、文字が読める近さで撮り直して「写真から」で読み込んでください。"); }
-    d.qi = i + 1; d.qn = boxes.length; d.multi = true;
+    const big = await shrink(c, 2400, .9).toBlob();
+    const read = () => timed(`${i + 1}枚目`, () => readReceipt(big, true));
+    try {
+      let r; try { r = await read(); } catch (e) { if (!e || e.code !== "busy") throw e; await sleep(3000); r = await read(); }
+      fillDraft(d, r[0]);
+    } catch (e) { if (e && FATAL.includes(e.code)) throw e; failDraft(d, e, "\nこの1枚だけ、文字が読める近さで撮り直して「写真から」で読み込んでください。"); }
+    d.qi = i + 1; d.qn = n; d.multi = true;
     if (i === 0 && over) d.note = "4枚以上写っていたので、左上から3枚だけ読みました。4枚目からは文字がつぶれやすいので、別の写真で読み込んでください。";
-    out.push(d);
-  }
+    out[i] = d; step();
+  }));
+  const ng = res.find(r => r.status === "rejected"); if (ng) throw ng.reason;
   return out;
 }
 
@@ -1401,7 +1434,7 @@ async function onReceiptFile(file, mode = "pick") {
   status(sample ? "レシートを読み取っています…" : "写真を開いています…");
   if (!sample) { draft.full = await shrink(im, 1400, .8).toBlob(); draft.busy = false; draft.manual = true; draft.note = ui().noAI ? "" : "AIの鍵がまだ設定されていないので、写真を見ながら手で入力してください（⚙設定の「🔑 AIの設定」で鍵を入れると、AIが読み取ります）。"; draft.items = [{ name: "", price: 0, cat: catNames()[0] }]; renderDraft(); return; }
   let ds;
-  try { ds = await analyzeImage(im, mode, (i, n) => { if (draft === token) status(i ? `${n}枚のレシートを1枚ずつ読んでいます…（${i}/${n}）` : `${n}枚のレシートが写っています。1枚ずつに分けています…`); }); }
+  try { ds = await analyzeImage(im, mode, p => { if (draft === token) status(p.t + "…"); }); }
   catch (e) { ds = [failDraft(blankDraft(thumb, await shrink(im, 1400, .8).toBlob()), e)]; }
   if (draft !== token) return;
   draft = ds.shift(); queue = ds;
@@ -1424,18 +1457,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function runJobs() {
   if (jobsRunning || !(state.jobs || []).length) return;
   if (!sample) { jobsStopped = ERR.no_key; renderJobBar(); return; }
-  jobsRunning = true; jobsStopped = ""; renderJobBar();
+  jobsRunning = true; jobsStopped = ""; jobFrac = 0; jobStat = "";
+  const run0 = Date.now(), log = []; let photos = 0, got = 0;
+  jobStep("写真を開いています");
+  const tick = setInterval(jobTick, 1000);
+  try {
   while ((state.jobs || []).length && !jobsStopped) {
-    const job = state.jobs[0];
+    const job = state.jobs[0], memo = {};
+    jobFrac = 0; jobStep("写真を開いています");
     const blob = await store.getImg("j-" + job.jid);
     let ds = null;
     if (blob) {
       let im = null; try { im = await loadImage(blob); } catch (e) { im = null; }
       if (im) {
         for (let tries = 0; tries < 4 && !ds; tries++) {
-          try { ds = await analyzeImage(im, "pick", (i, n) => { jobSub = i ? `この写真のレシート ${i}/${n}枚目` : `この写真の${n}枚を分けています`; renderJobBar(); }); }
+          try { ds = await analyzeImage(im, "pick", p => { jobFrac = Math.max(jobFrac, p.f); jobStep(p.t); }, memo); }
           catch (e) {
-            if (e && e.code === "rate_limited" && tries < 3) { jobSub = "AIが混み合っているので少し待っています…"; renderJobBar(); await sleep(30000 * (tries + 1)); continue; }
+            if (e && e.code === "rate_limited" && tries < 3) { jobStep(`AIが混み合っているので、${30 * (tries + 1)}秒待ってから続きを読みます`); await sleep(30000 * (tries + 1)); continue; }
             jobsStopped = errMsg(e); break;
           }
         }
@@ -1448,11 +1486,16 @@ async function runJobs() {
       delete d.qi; delete d.qn;
       (state.pending = state.pending || []).push(d);
     }
-    state.jobs.shift(); store.delImgs(["j-" + job.jid]); jobSub = "";
+    log.push(...(memo.log || [])); photos++; got += (ds || []).length;
+    state.jobs.shift(); store.delImgs(["j-" + job.jid]); jobSub = ""; jobFrac = 0;
     save(); renderJobBar();
-    if (state.jobs.length) await sleep(1500);
+    if (state.jobs.length) await sleep(300);
   }
-  jobsRunning = false; jobSub = "";
+  } finally { clearInterval(tick); jobsRunning = false; jobSub = ""; jobFrac = 0; }
+  if (photos) {
+    const top = log.slice().sort((a, b) => b.sec - a.sec)[0];
+    jobStat = `写真${photos}枚・レシート${got}枚で ${secText((Date.now() - run0) / 1000)}（読み取り作業${log.length}回${top ? `・いちばん長かったのは「${top.name}」の${secText(top.sec)}` : ""}）`;
+  }
   if (!(state.jobs || []).length) {
     state.jobTotal = 0; save();
     if ((state.pending || []).length) {
@@ -1462,7 +1505,12 @@ async function runJobs() {
   }
   renderJobBar();
 }
-let jobSub = "";
+let jobSub = "", jobFrac = 0, jobT0 = 0, jobStat = "";
+const secText = s => { s = Math.round(s); return s < 60 ? `${s}秒` : `${Math.floor(s / 60)}分${s % 60}秒`; };
+function jobStep(t) { if (t !== jobSub) { jobSub = t; jobT0 = Date.now(); } renderJobBar(); }
+function jobTick() { const el = $("jobSec"); if (el) el.textContent = `${secText((Date.now() - jobT0) / 1000)}経過`; }
+// AIを切り替えたときなど、待っている理由を出す（まとめ読みの間だけ）
+function aiNote(t) { if (jobsRunning && !jobsStopped) { const el = $("jobNote"); if (el) el.textContent = t; } }
 function renderJobBar() {
   const jobs = (state.jobs || []).length, pend = (state.pending || []).length, total = Math.max(state.jobTotal || 0, jobs);
   const bar = $("jobBar");
@@ -1472,11 +1520,12 @@ function renderJobBar() {
   if (jobs) {
     const done = total - jobs;
     h += `<div class="row" style="justify-content:space-between"><b>${jobsStopped ? "⏸ 読み取りが止まっています" : "🧾 まとめて読み取り中…"}</b><span class="muted">写真 ${done}/${total}枚</span></div>
-      <div class="bar" style="grid-template-columns:1fr;margin:6px 0"><span class="t"><i style="width:${total ? done / total * 100 : 0}%"></i></span></div>
+      <div class="bar" style="grid-template-columns:1fr;margin:6px 0"><span class="t${jobsRunning && !jobsStopped ? " moving" : ""}"><i style="width:${total ? Math.min(100, (done + (jobsRunning ? jobFrac : 0)) / total * 100) : 0}%"></i></span></div>
+      ${jobsRunning && !jobsStopped && jobSub ? `<p style="margin:0 0 4px;font-size:13px"><b>${Math.min(done + 1, total)}枚目の写真：${esc(jobSub)}</b>　<span class="muted" id="jobSec">${secText((Date.now() - jobT0) / 1000)}経過</span><br><span class="muted" id="jobNote"></span></p>` : ""}
       ${jobsStopped ? `<p class="err" style="margin:0">${esc(jobsStopped)}</p><div class="row" style="margin-top:6px"><button class="btn sm main" id="jobResume">続きから読む</button><button class="btn sm warn" id="jobClear">残りをやめる</button></div>`
-        : `<p class="muted" style="margin:0;font-size:12px">${jobSub ? esc(jobSub) + "　" : ""}この間、ほかの画面を使えます。アプリを閉じると止まりますが、次に開いたときに続きから読みます。</p>`}`;
+        : `<p class="muted" style="margin:0;font-size:12px">この間、ほかの画面を使えます。アプリを閉じると止まりますが、次に開いたときに続きから読みます。</p>`}`;
   }
-  if (pend) h += `<div class="row" style="justify-content:space-between;${jobs ? "margin-top:10px;border-top:1px dashed var(--line);padding-top:10px" : ""}"><span><b>✓ 読み取り済み ${pend}件</b><br><span class="muted" style="font-size:12px">まだ家計簿には入っていません</span></span><button class="btn sm main" id="pendGo">確認して書き込む</button></div>`;
+  if (pend) h += `<div class="row" style="justify-content:space-between;${jobs ? "margin-top:10px;border-top:1px dashed var(--line);padding-top:10px" : ""}"><span><b>✓ 読み取り済み ${pend}件</b><br><span class="muted" style="font-size:12px">まだ家計簿には入っていません</span>${!jobs && jobStat ? `<br><span class="muted" style="font-size:12px">⏱ ${esc(jobStat)}</span>` : ""}</span><button class="btn sm main" id="pendGo">確認して書き込む</button></div>`;
   bar.innerHTML = h;
   if ($("pendGo")) $("pendGo").onclick = () => { const list = state.pending.slice(); queue = list.slice(1); showDraft(list[0]); };
   if ($("jobResume")) $("jobResume").onclick = () => { jobsStopped = ""; runJobs(); };
@@ -1869,7 +1918,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "6";
+const APP_VER = "7";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
