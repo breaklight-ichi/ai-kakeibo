@@ -305,6 +305,8 @@ body.fsXL .navbar b{font-size:17px}
 <div class="wrap">
 
 
+  <div id="saveWarn" class="note hidden" style="border:2px solid var(--warn);margin-bottom:8px;flex:none"></div>
+  <div id="rescue" class="note hidden" style="border:2px solid var(--accent);margin-bottom:8px;flex:none"></div>
   <p id="unavail" class="note hidden"></p>
   <div class="card hidden" id="jobBar"></div>
 
@@ -568,7 +570,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 12</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 13</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -628,42 +630,111 @@ let sample = null;
 let flashKey = null;
 
 // ===== 保存（この端末の中だけ） =====
+// 時間がかかりすぎたら失敗にする（ずっと待ち続けないように）
+function limit(p, ms) { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error("timeout")), ms); })]).finally(() => clearTimeout(t)); }
 const store = (() => {
-  let dbp = null;
-  const open = () => dbp || (dbp = new Promise((res, rej) => {
-    try {
+  const KEY = "ai-kakeibo", OLD = "ai-kakeibo-old", USED = "ai-kakeibo-idb";
+  let dbp = null, locked = false, rescue = null, lastAt = 0, next = null, running = null;
+  const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
+  const parse = t => { try { const v = JSON.parse(t || "null"); return v && v.tpl && Array.isArray(v.entries) ? v : null; } catch (e) { return null; } };
+  const open = () => {
+    if (dbp) return dbp;
+    const p = new Promise((res, rej) => {
       const r = indexedDB.open("ai-kakeibo", 2);
       r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv"); if (!db.objectStoreNames.contains("img")) db.createObjectStore("img"); };
-      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-    } catch (e) { rej(e); }
-  }));
+      r.onsuccess = () => { const db = r.result, gone = () => { if (dbp === p) dbp = null; }; db.onclose = gone; db.onversionchange = () => { db.close(); gone(); }; res(db); };
+      r.onerror = () => rej(r.error);
+    });
+    dbp = p; p.catch(() => { if (dbp === p) dbp = null; });
+    return p;
+  };
+  const once = async (name, mode, fn) => {
+    const db = await limit(open(), 10000);
+    // 書き込みの途中で取り消されたとき（onabort）も、必ず失敗として返す
+    return limit(new Promise((res, rej) => { const t = db.transaction(name, mode); let q; t.oncomplete = () => res(q ? q.result : undefined); t.onerror = t.onabort = () => rej(t.error || new Error("abort")); q = fn(t.objectStore(name)); }), 30000);
+  };
+  // 失敗したら、つなぎ直して1回だけやり直す（空きがないときは、やり直しても同じなのでやめる）
+  const tx = async (name, mode, fn) => {
+    const used = dbp;
+    try { return await once(name, mode, fn); }
+    catch (e) {
+      if (e && e.name === "QuotaExceededError") throw e;
+      if (dbp && (dbp === used || !used)) { const p = dbp; dbp = null; p.then(db => db.close(), () => {}); }
+      return once(name, mode, fn);
+    }
+  };
+  const write = async v => {
+    try { await tx("kv", "readwrite", s => s.put(v, "state")); ls.set(USED, "1"); ls.del(KEY); return "ok"; }
+    catch (e) { return ls.set(KEY, JSON.stringify(v)) ? "local" : ""; }
+  };
   return {
+    locked: () => locked,
+    rescue: () => rescue,
+    rescueDone() { rescue = null; ls.del(OLD); },
     async get() {
-      try {
-        const db = await open();
-        return await new Promise((res, rej) => { const q = db.transaction("kv").objectStore("kv").get("state"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-      } catch (e) { try { return JSON.parse(localStorage.getItem("ai-kakeibo") || "null"); } catch (_) { return null; } }
+      let v;
+      try { v = await tx("kv", "readonly", s => s.get("state")); }
+      catch (e) {
+        // 前は開けていたのに今は開けないとき：空の家計簿で上書きしないように、保存を止める
+        if (ls.get(USED)) { locked = true; return null; }
+        return parse(ls.get(KEY));
+      }
+      if (v) ls.set(USED, "1");
+      const l = parse(ls.get(KEY));
+      rescue = parse(ls.get(OLD));
+      if (!l) return v;
+      if (!v) return l;
+      if (l.__at) return l.__at > (v.__at || 0) ? l : v; // 新しい方を使う
+      // 前の版が別の場所に保存した記録は、どちらが新しいか分からないので、取っておいて確かめてもらう
+      if (!rescue) {
+        const t = ls.get(KEY); rescue = l; ls.del(KEY);
+        if (!ls.set(OLD, t)) ls.set(KEY, t);
+      }
+      return v;
     },
-    async set(v) {
-      try {
-        const db = await open();
-        await new Promise((res, rej) => { const t = db.transaction("kv", "readwrite"); t.objectStore("kv").put(v, "state"); t.oncomplete = res; t.onerror = () => rej(t.error); });
-      } catch (e) { try { localStorage.setItem("ai-kakeibo", JSON.stringify(v)); } catch (_) {} }
+    // いちばん新しい内容を、順番に書き込む。"ok"＝ふだんの場所／"local"＝別の場所／""＝保存できなかった
+    set(v) {
+      if (locked) return Promise.resolve("");
+      lastAt = Math.max(Date.now(), lastAt + 1, (v.__at || 0) + 1);
+      next = { ...v, __at: lastAt };
+      if (!running) running = (async () => { let r = ""; try { while (next) { const x = next; next = null; r = await write(x); } } finally { running = null; } return r; })();
+      return running;
     },
     // レシート画像（読める大きさ）は記録とは別に保存
-    async putImg(id, blob) {
-      try { const db = await open(); await new Promise((res, rej) => { const t = db.transaction("img", "readwrite"); t.objectStore("img").put(blob, id); t.oncomplete = res; t.onerror = () => rej(t.error); }); return true; } catch (e) { return false; }
-    },
-    async getImg(id) {
-      try { const db = await open(); return await new Promise((res, rej) => { const q = db.transaction("img").objectStore("img").get(id); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); } catch (e) { return null; }
-    },
-    async delImgs(ids) {
-      try { const db = await open(); await new Promise((res, rej) => { const t = db.transaction("img", "readwrite"); ids.forEach(id => t.objectStore("img").delete(id)); t.oncomplete = res; t.onerror = () => rej(t.error); }); } catch (e) {}
-    }
+    async putImg(id, blob) { try { await tx("img", "readwrite", s => s.put(blob, id)); return true; } catch (e) { return false; } },
+    // 見つからないときは undefined、取り出しに失敗したときは null
+    async getImg(id) { try { return await tx("img", "readonly", s => s.get(id)); } catch (e) { return null; } },
+    async delImgs(ids) { if (!ids.length) return; try { await tx("img", "readwrite", s => { ids.forEach(id => s.delete(id)); }); } catch (e) {} }
   };
 })();
 // 画像そのもの（Blob）は記録に入れない（入れると空の {} になり、開き直したときに画像が壊れる）
-const save = () => store.set(JSON.parse(JSON.stringify(state, (k, v) => v instanceof Blob ? undefined : v)));
+const save = () => store.set(JSON.parse(JSON.stringify(state, (k, v) => v instanceof Blob ? undefined : v))).then(r => { showSaveWarn(r); return r; });
+function showSaveWarn(r) {
+  const el = $("saveWarn"); if (!el) return;
+  el.classList.toggle("hidden", r === "ok");
+  if (r === "ok" || el.dataset.r === r) { el.dataset.r = r; return; }
+  el.dataset.r = r;
+  el.innerHTML = `<b>⚠ ${r === "local" ? "記録をふだんの場所に保存できないので、別の場所に保存しています" : "記録を保存できていません"}</b><br>アプリを閉じる前に、バックアップを書き出してください（画像は入りません）。スマホの空き容量も確かめてください。<br><button class="btn sm main" id="swOut" style="margin-top:6px">💾 バックアップを書き出す</button>`;
+  $("swOut").onclick = () => { goPage("tpl"); $("bkImg").checked = false; $("bkOut").click(); $("bkStatus").scrollIntoView({ block: "center" }); };
+}
+// 記録を開けなかったとき：空の家計簿で上書きしないように、画面を止める
+function showLocked() {
+  const d = document.createElement("div");
+  d.id = "locked"; d.style.cssText = "position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px";
+  d.innerHTML = `<div class="card" style="max-width:480px"><h2>記録を開けませんでした</h2><p>記録を守るため、画面を止めています。<b>アプリやデータを消さないでください。</b></p><p>「開き直す」を押してください。だめなときは、アプリを完全に閉じて開き直すか、スマホ（パソコン）を再起動してください。</p><button class="btn main" id="lkGo">開き直す</button></div>`;
+  document.body.appendChild(d); $("lkGo").onclick = () => location.reload();
+  if (window.hideSplash) window.hideSplash();
+}
+// 前の版が別の場所に保存した記録があれば、足し合わせられるように知らせる
+function showRescue() {
+  const L = store.rescue(), el = $("rescue"); if (!L || !el) return;
+  const have = new Set(state.entries.map(e => e.id)), n = L.entries.filter(e => e && !have.has(e.id)).length;
+  if (!n) { store.rescueDone(); return; }
+  el.classList.remove("hidden");
+  el.innerHTML = `<b>🛟 別の場所に保存された記録が見つかりました</b><br>今の家計簿にない記録が${n}件あります（前に消した記録や、古い記録のこともあります）。確かめてから足し合わせられます。<br><span class="row" style="margin-top:6px"><button class="btn sm main" id="rcGo">確かめる</button><button class="btn sm" id="rcNo">もう出さない</button></span>`;
+  $("rcGo").onclick = () => { goPage("tpl"); showMerge({ state: L, images: {} }); $("bkStatus").scrollIntoView({ block: "start" }); };
+  $("rcNo").onclick = e => { if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = "もう一度押すと、この控えを消します"; return; } store.rescueDone(); el.classList.add("hidden"); };
+}
 
 // ===== AI =====
 const ERR = {
@@ -1651,28 +1722,53 @@ async function onReceiptFile(file, mode = "pick") {
 // ===== 何枚もまとめて選んだとき：裏で順番に読む（待っている間はほかの画面を使える） =====
 let jobsRunning = false, jobsStopped = "";
 async function addJobs(files) {
+  if (jobPrep) { toast("前に選んだ写真を準備しています。終わってから選んでください"); return; }
   files = files.filter(isImg);
+  if (!files.length) { toast("写真（画像のファイル）を選んでください"); return; }
   if (files.length > BATCH_MAX) { toast(`一度に読めるのは${BATCH_MAX}枚までです。最初の${BATCH_MAX}枚を読みます`); files = files.slice(0, BATCH_MAX); }
   state.jobs = state.jobs || [];
-  for (const f of files) { const jid = uid(); if (await store.putImg("j-" + jid, f)) state.jobs.push({ jid, name: f.name || "写真", added: Date.now() }); }
-  state.jobTotal = (state.jobs.length === files.length ? 0 : (state.jobTotal || 0)) + files.length;
-  if (!state.jobs.length) state.jobTotal = 0;
-  save(); jobsStopped = ""; renderJobBar(); runJobs();
-  toast(`${files.length}枚を読み取りの列に入れました。待っている間、ほかの画面を使えます`);
+  const ready = []; let bad = 0, mem = 0;
+  jobPrep = { i: 0, n: files.length }; renderJobBar();
+  try {
+    for (const f of files) {
+      jobPrep.i++; renderJobBar();
+      // スマホの写真は、あとから読めなくなることがあるので、先に中身を全部読み込む
+      let blob; try { blob = new Blob([await limit(f.arrayBuffer(), 60000)], { type: f.type }); if (!blob.size) throw 0; } catch (e) { bad++; continue; }
+      const jid = uid();
+      // 保存できなくても、アプリを開いている間は読めるようにする
+      if (!(await store.putImg("j-" + jid, blob))) { memJobs.set(jid, blob); mem++; }
+      ready.push({ jid, name: f.name || "写真", added: Date.now() });
+    }
+  } finally { jobPrep = null; }
+  if (ready.length) {
+    state.jobTotal = (state.jobs.length ? state.jobTotal || 0 : 0) + ready.length;
+    state.jobs.push(...ready);
+    save(); jobsStopped = "";
+  }
+  renderJobBar();
+  if (ready.length) { runJobs(); toast(`${ready.length}枚を読み取りの列に入れました。${mem ? "読み終わるまで、アプリを閉じないでください" : "待っている間、ほかの画面を使えます"}`); }
+  if (bad || mem) {
+    const msg = `${bad ? `<p><b>${bad}枚の写真を開けませんでした。</b>もう一度選んでください。Googleフォトなどにだけある写真は、先にスマホへ保存（ダウンロード）してから選んでください。</p>` : ""}${mem ? `<p><b>${mem}枚の写真を、アプリの中に保存できませんでした。</b>このまま読み取れますが、<b>読み終わるまでアプリを閉じないでください。</b>スマホの空き容量も確かめてください。</p>` : ""}`;
+    if ($("ov").classList.contains("hidden")) openPanel(`<h2>⚠ 写真の準備</h2>${msg}<div class="row" style="justify-content:flex-end"><button class="btn main" onclick="closePanel()">閉じる</button></div>`);
+    else toast(`${bad ? `${bad}枚の写真を開けませんでした。もう一度選んでください。` : ""}${mem ? `${mem}枚を保存できませんでした。読み終わるまでアプリを閉じないでください` : ""}`);
+  }
 }
+let jobPrep = null; const memJobs = new Map(); // memJobs：保存できなかった写真（アプリを開いている間だけ）
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function runJobs() {
   if (jobsRunning || !(state.jobs || []).length) return;
   if (!sample) { jobsStopped = ERR.no_key; renderJobBar(); return; }
   jobsRunning = true; jobsStopped = ""; jobFrac = 0; jobStat = "";
-  const run0 = Date.now(), log = []; let photos = 0, got = 0;
+  const run0 = Date.now(), log = []; let photos = 0, got = 0, missing = 0;
   jobStep("写真を開いています");
   const tick = setInterval(jobTick, 1000);
   try {
   while ((state.jobs || []).length && !jobsStopped) {
     const job = state.jobs[0], memo = {};
     jobFrac = 0; jobStep("写真を開いています");
-    const blob = await store.getImg("j-" + job.jid);
+    const blob = memJobs.get(job.jid) || await store.getImg("j-" + job.jid);
+    if (blob === null) { jobsStopped = "保存した写真を取り出せませんでした。アプリを閉じて開き直すか、「続きから読む」を押してください。"; break; }
+    if (!blob) missing++;
     let ds = null;
     if (blob) {
       let im = null; try { im = await loadImage(blob); } catch (e) { im = null; }
@@ -1691,23 +1787,24 @@ async function runJobs() {
     const hasOrig = !!(oid && blob && ds.some(d => d.thumb) && await store.putImg("o-" + oid, blob));
     for (const d of ds || []) {
       d.pid = uid(); d.src = job.name; d.hasOrig = hasOrig;
-      if (d.full) { if (await store.putImg("p-" + d.pid, d.full)) d.hasPimg = true; delete d.full; }
+      if (d.full && await store.putImg("p-" + d.pid, d.full)) { d.hasPimg = true; delete d.full; } // 保存できないときは、開いている間だけ残す
       delete d.qi; delete d.qn;
       (state.pending = state.pending || []).push(d);
     }
     log.push(...(memo.log || [])); photos++; got += (ds || []).length;
-    state.jobs.shift(); store.delImgs(["j-" + job.jid]); jobSub = ""; jobFrac = 0;
+    state.jobs.shift(); store.delImgs(["j-" + job.jid]); memJobs.delete(job.jid); jobSub = ""; jobFrac = 0;
     save(); renderJobBar();
     if (state.jobs.length) await sleep(300);
   }
   } finally { clearInterval(tick); jobsRunning = false; jobSub = ""; jobFrac = 0; }
+  if (missing) toast(`${missing}枚は写真が残っていなかったので、読めませんでした。もう一度選んでください`);
   if (photos) {
     const top = log.slice().sort((a, b) => b.sec - a.sec)[0];
     jobStat = `写真${photos}枚・レシート${got}枚で ${secText((Date.now() - run0) / 1000)}（読み取り作業${log.length}回${top ? `・いちばん長かったのは「${top.name}」の${secText(top.sec)}` : ""}）`;
   }
   if (!(state.jobs || []).length) {
     state.jobTotal = 0; save();
-    if ((state.pending || []).length) {
+    if ((state.pending || []).length && !missing) {
       toast(`読み取りが終わりました（${state.pending.length}件）。確認して書き込んでください`);
       try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {}
     }
@@ -1723,9 +1820,9 @@ function aiNote(t) { if (jobsRunning && !jobsStopped) { const el = $("jobNote");
 function renderJobBar() {
   const jobs = (state.jobs || []).length, pend = (state.pending || []).length, total = Math.max(state.jobTotal || 0, jobs);
   const bar = $("jobBar");
-  if (!jobs && !pend) { bar.classList.add("hidden"); return; }
+  if (!jobs && !pend && !jobPrep) { bar.classList.add("hidden"); return; }
   bar.classList.remove("hidden");
-  let h = "";
+  let h = jobPrep ? `<p style="margin:0 0 6px"><b>🖼 写真を準備しています（${jobPrep.i}/${jobPrep.n}枚目）</b><br><span class="muted" style="font-size:12px">終わるまで、アプリを閉じないでください</span></p>` : "";
   if (jobs) {
     const done = total - jobs;
     h += `<div class="row" style="justify-content:space-between"><b>${jobsStopped ? "⏸ 読み取りが止まっています" : "🧾 まとめて読み取り中…"}</b><span class="muted">写真 ${done}/${total}枚</span></div>
@@ -1738,7 +1835,7 @@ function renderJobBar() {
   bar.innerHTML = h;
   if ($("pendGo")) $("pendGo").onclick = () => { const list = state.pending.slice(); queue = list.slice(1); showDraft(list[0]); };
   if ($("jobResume")) $("jobResume").onclick = () => { jobsStopped = ""; runJobs(); };
-  if ($("jobClear")) $("jobClear").onclick = () => { store.delImgs(state.jobs.map(j => "j-" + j.jid)); state.jobs = []; state.jobTotal = 0; jobsStopped = ""; save(); renderJobBar(); };
+  if ($("jobClear")) $("jobClear").onclick = () => { store.delImgs(state.jobs.map(j => "j-" + j.jid)); memJobs.clear(); state.jobs = []; state.jobTotal = 0; jobsStopped = ""; save(); renderJobBar(); };
 }
 // 読み取り済みの下書きを開く（大きい画像は保存場所から出す）
 function showDraft(d) {
@@ -2127,8 +2224,27 @@ function setupBackKey() {
 
 // ===== 操作のつなぎこみ =====
 $("camFile").onchange = e => { onReceiptFile(e.target.files[0], "camera"); e.target.value = ""; };
-$("picFile").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; pickPhotos(fs); };
-function pickPhotos(fs) {
+$("picFile").onchange = async e => {
+  const inp = e.target, fs = [...inp.files]; clearPickMark();
+  try { await pickPhotos(fs); } finally { inp.value = ""; } // 写真を読み終わるまで、選んだ状態を残す
+};
+// 写真を選んでいる間に、スマホがアプリを開き直すと写真を受け取れない。開き直したときに分かるように印を付ける
+const PICK = "ai-kakeibo-pick";
+let pickTimer = 0;
+function clearPickMark() { clearTimeout(pickTimer); try { localStorage.removeItem(PICK); } catch (e) {} }
+["camFile", "picFile"].forEach(id => {
+  $(id).addEventListener("click", () => { clearTimeout(pickTimer); try { localStorage.setItem(PICK, String(Date.now())); } catch (e) {} });
+  $(id).addEventListener("cancel", clearPickMark);
+  $(id).addEventListener("change", clearPickMark);
+});
+document.addEventListener("visibilitychange", () => { clearTimeout(pickTimer); if (document.visibilityState === "visible") pickTimer = setTimeout(clearPickMark, 5000); });
+function checkPickMark() {
+  let t = 0; try { t = Number(localStorage.getItem(PICK)) || 0; } catch (e) {}
+  clearPickMark();
+  if (t && Date.now() - t < 600000) openPanel(`<h2>写真を受け取れませんでした</h2><p style="margin-top:0">写真を選んでいる間（または撮っている間）に、アプリが開き直されました。スマホのメモリが足りないときに起きることがあります。</p><p>ほかのアプリを閉じてから、もう一度選んでください。一度に選ぶ枚数を減らすと、起きにくくなります。</p><div class="row" style="justify-content:flex-end"><button class="btn main" onclick="closePanel()">閉じる</button></div>`);
+}
+async function pickPhotos(fs) {
+  if (!fs.length) { toast("写真を受け取れませんでした。もう一度選んでください"); return; }
   if (fs.length > 1 && !plus().batch) {
     openPanel(`<h2>⭐ まとめて読み取りは有料オプションです</h2><p>写真を2枚以上選んで裏でまとめて読む機能は、有料オプションです。今回は<b>1枚目だけ</b>をすぐ読むこともできます。</p><p class="muted">テスト版のあいだは「⚙ 設定」の「⭐ 有料オプション」で使えるようになります。</p>
       <div class="row" style="justify-content:flex-end"><button class="btn" id="plusGo">設定を開く</button><button class="btn main" id="plusOne">1枚目だけ読む</button></div>`);
@@ -2136,7 +2252,7 @@ function pickPhotos(fs) {
     $("plusOne").onclick = () => { closePanel(true); onReceiptFile(fs[0]); };
     return;
   }
-  if (fs.length > 1) addJobs(fs); else onReceiptFile(fs[0]);
+  if (fs.length > 1) await addJobs(fs); else await onReceiptFile(fs[0]);
 }
 $("tplFile").onchange = e => { onTplFile(e.target.files[0]); e.target.value = ""; };
 $("tplCam").onchange = e => { onTplFile(e.target.files[0]); e.target.value = ""; };
@@ -2253,7 +2369,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "12";
+const APP_VER = "13";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -3515,11 +3631,14 @@ function toast(s) { $("toast").textContent = s; $("toast").classList.remove("hid
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 (async () => {
   const s = await store.get();
+  if (store.locked()) { showLocked(); return; }
   if (s && s.tpl && Array.isArray(s.entries)) state = Object.assign({ dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, jobs: [], pending: [], jobTotal: 0 }, s);
   if (state.startYm === undefined) state.startYm = state.entries.length || (state.banks || []).length || Object.keys(state.income || {}).length ? null : todayStr().slice(0, 7);
   migrateBank(); applyFixed();
   render(); renderJobBar(); hideSplash(); refreshAI(); setTimeout(showIntro, 1900);
   setupBackKey();
+  if (s && s.__at) save(); // 別の場所の新しい記録を使ったときも、ふだんの場所へ書き戻す
+  showRescue(); checkPickMark();
   // 前に止まった読み取りがあれば続きから
   if ((state.jobs || []).length) { for (let i = 0; i < 40 && !sample; i++) await sleep(250); runJobs(); }
 })();
