@@ -568,7 +568,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 11</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 12</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -860,7 +860,7 @@ async function readReceipt(blob, single, stopMulti, stopTurn) {
   const prompt = `添付の画像は買い物のレシートです。家計簿に書き込むために内容を読み取ってください。${single ? "\nこの画像は、何枚か並べて撮った写真から1枚分を切り抜いたものです。真ん中に大きく写っている1枚だけを読み、端に少し写り込んだとなりのレシートは無視して、receipts には1件だけ入れてください。" : ""}
 1枚の画像に複数のレシートが並んで写っていることがあります。その場合はレシートごとに分けて、左上から順に receipts に入れてください（品目を別のレシートと混ぜないこと）。
 レシート同士のすき間が無く、くっついて1枚の紙のように見えることもあります。紙の切れ目だけで決めず、店名・日付・合計がそれぞれ別にあれば、別のレシートとして数えてください（横に並ぶときも、縦につながるときも同じ）。同じ店・同じ日でも、時刻やレシート番号が違う別の買い物なら別のレシートです。
-ただし、クレジットカードの売上票・お客様控え・ポイントの明細・クーポンなど、写っているレシートと同じ買い物の控えや付属の紙は、別のレシートとして数えないでください（二重に記録しないため）。長い1枚のレシートの途中の小計で分けないでください。
+ただし、クレジットカードの売上票・お客様控え・ポイントの明細・クーポンなど、写っているレシートと同じ買い物の控えや付属の紙は、別のレシートとして数えないでください（二重に記録しないため）。長い1枚のレシートの途中の小計で分けないでください。上のロゴや店名だけ、下のお知らせだけの部分も、別のレシートとして数えないでください。
 ネットショップの購入履歴・注文確認メール・カード明細などのスクリーンショットのこともあります。その場合は注文（お店）ごとに1件として、同じ形で読み取ってください（store はショップ名、送料は品目「送料」として入れる）。
 費目は次の中から選んでください: ${cats.map(c => `「${c}」`).join("、")}\n費目の決め方: まず「何の商品か」を推測してから費目を選ぶ。7割くらいの自信があれば費目を選び、そのとき確信がなければ guess を true にする。何の商品か本当に見当がつかないときだけ "未設定" にする。
 ペット関係の商品（ペットフード、おやつ、猫砂、ペットシーツ、首輪、ペット用シャンプー、動物病院など）は、日用品・食費にはしない。費目の中に「ペット」を含むものがあればそれを、なければ「その他」があれば「その他」を、どちらもなければ "未設定" を選ぶ。
@@ -1446,22 +1446,39 @@ function fixBoxes(list) {
   return out.map(({ x, y, w, h }) => ({ x, y, w, h }));
 }
 const LOCATE_RULE = `- レシート同士のすき間が無く、くっついていることもある。紙の切れ目だけで決めず、店名・日付・合計がそれぞれ別にあれば別のレシートとして分け、境目で四角形を分ける。
-- カードの売上票・お客様控え・クーポンなど、写っているレシートと同じ買い物の紙は、別のレシートとして数えない。長い1枚のレシートを途中で分けない。`;
+- カードの売上票・お客様控え・クーポンなど、写っているレシートと同じ買い物の紙は、別のレシートとして数えない。長い1枚のレシートを途中で分けない。
+- 1枚のレシートは、いちばん上のロゴ・店名から、品目・合計を通って、いちばん下（お釣りやお知らせ）までを、1つの四角形で囲む。ロゴだけ・店名だけ・合計だけのように、一部だけを囲まない。`;
 // n を渡すと、ちょうど n 枚に分けられたときだけ結果を返す
-async function locateReceipts(blob, n = 0) {
+async function locateReceipts(blob, n = 0, again = false) {
   const hint = n ? `\nこの写真には、レシートがちょうど${n}枚写っています。すき間が無くても、${n}枚それぞれの位置を答えてください。` : "";
   const ok = bs => bs && (!n || bs.length === n);
-  const first = fixBoxes(await locateAsk(blob, hint));
-  if (ok(first)) return first;
+  if (!again) { const first = fixBoxes(await locateAsk(blob, hint)); if (ok(first)) return first; }
   // 位置がおかしいときは、別の聞き方でもう一度だけ聞く
-  const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ、紙全体（上の店名から下の端まで）を囲む位置を答えてください。${hint}
+  const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ、紙全体（上の店名から下の端まで）を囲む位置を答えてください。${hint}${again ? "\n前の答えでは、ロゴだけなどレシートの一部だけを囲んでいた可能性があります。1枚ずつ、上の端から下の端まで入っているかを確かめてから答えてください。" : ""}
 ${LOCATE_RULE}
 - box_2d は [上, 左, 下, 右] の順で、写真の左上を0、右下を1000とした整数。
 - 少し大きめに囲む。となりのレシートとは重ねない。左上から順番に並べる。
 - レシートが無ければ空の配列。
 次のJSONだけを返してください: {"receipts":[{"box_2d":[30,50,930,330]}]}`, { images: [blob], modelTier: "default" });
   const second = fixBoxes(r && r.receipts);
-  return ok(second) ? second : [];
+  return ok(second) && (!again || second.length) ? second : again ? null : [];
+}
+// 一部だけを囲んでいそうな位置か（横長で背が低い／いちばん大きいものよりとても小さい）
+function oddBoxes(bs, im) {
+  const big = Math.max(...bs.map(b => b.w * b.h));
+  return bs.some(b => (b.h < 20 && b.w * im.naturalWidth > 1.6 * b.h * im.naturalHeight) || b.w * b.h < .15 * big);
+}
+// 枚数が減る答えは、前の四角形がどれも新しい四角形の中に（6割以上）入っているときだけ使う（本当にあるレシートを消さないため）
+function safeFewer(old, now) {
+  return now.length >= old.length || old.every(a => now.some(b => {
+    const x = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), y = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    return x > 0 && y > 0 && x * y >= .6 * a.w * a.h;
+  }));
+}
+// 2つの四角形がどれくらい同じか（0〜1）
+function boxSame(a, b) {
+  const x = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), y = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return x * y / (a.w * a.h + b.w * b.h - x * y);
 }
 async function locateAsk(blob, hint) {
   const r = await sample.json(`添付の写真に写っているレシート（紙の領収書）を全部探して、1枚ずつ位置を答えてください。${hint}
@@ -1536,6 +1553,12 @@ async function analyzeImage(im, mode, status, memo = {}) {
     try { boxes = await timed("場所調べ", async () => locateReceipts(await shrink(im, 1600, .85).toBlob(), memo.force || 0)); } catch (e) { if (memo.force || (e && FATAL.includes(e.code))) throw e; boxes = []; }
     memo.boxes = boxes;
   }
+  const askAgain = () => timed("場所の聞き直し", async () => locateReceipts(await shrink(im, 1600, .85).toBlob(), memo.force || 0, true));
+  if (boxes.length > 1 && !memo.again && !memo.out && oddBoxes(boxes, im)) {
+    memo.again = true; say(.28, "切り抜く場所がおかしいので、もう一度調べています");
+    // 聞き直しに失敗したら、最初の答えを使う
+    try { const b2 = await askAgain(); if (b2 && safeFewer(boxes, b2)) { if (b2.length < boxes.length) memo.was = boxes.length; boxes = memo.boxes = b2; } } catch (e) {}
+  }
   // AIに送る前に、全部切り抜けるかを確かめる（黒い画像を読ませない）
   let crops = [];
   if (boxes.length > 1) {
@@ -1554,7 +1577,8 @@ async function analyzeImage(im, mode, status, memo = {}) {
     }
     if (rs) {
       fillDraft(whole, rs[0]);
-      if (rs.length > 1) whole.note = mode === "camera" ? "📷 この写真には複数のレシートが写っていたので、1枚目だけ読みました。まとめて読むときは、スマホのカメラアプリで撮った写真を「🖼 写真から」で読み込んでください。" : "";
+      if (memo.was) whole.note = fewer(memo.was, 1);
+      if (rs.length > 1) whole.note = mode === "camera" ? "📷 この写真には複数のレシートが写っていたので、1枚目だけ読みました。まとめて読むときは、スマホのカメラアプリで撮った写真を「🖼 写真から」で読み込んでください。" : whole.note || "";
     } else failDraft(whole, err);
     return [whole];
   }
@@ -1571,14 +1595,37 @@ async function analyzeImage(im, mode, status, memo = {}) {
     try { try { r = await read(); } catch (e) { if (!e || e.code !== "busy") throw e; await sleep(3000); r = await read(); } }
     catch (e) { if (e && FATAL.includes(e.code)) throw e; err = e; }
     const d = blankDraft(shrink(c, 240, .6).dataUrl(), await shrink(c, 1400, .8).toBlob());
-    if (r) fillDraft(d, r[0]); else failDraft(d, err, "\nこの1枚だけ、文字が読める近さで撮り直して「写真から」で読み込んでください。");
+    if (r) fillDraft(d, r[0]); else {
+      if (err && ["refused", "invalid_json"].includes(err.code)) memo.unread = true;
+      failDraft(d, err, "\n上に「✂ 切り分けて読み直す」があれば、先に試してください。だめなら、この1枚だけ文字が読める近さで撮り直して、「写真から」で読み込んでください。");
+    }
     d.qi = i + 1; d.qn = n; d.multi = true;
     if (i === 0 && over) d.note = "4枚以上写っていたので、左上から3枚だけ読みました。4枚目からは文字がつぶれやすいので、別の写真で読み込んでください。";
     out[i] = d; step();
   }));
   const ng = res.find(r => r.status === "rejected"); if (ng) throw ng.reason;
+  if (memo.unread && !memo.again) {
+    memo.again = true; say(.7, "読めない切り抜きがあるので、場所から調べ直しています");
+    try {
+      const b2 = await askAgain(), good = out.filter(d => !d.err).length;
+      if (b2 && safeFewer(boxes, b2)) {
+        // ほぼ同じ場所で、もう読めている分は読み直さない
+        const keep = b2.length > 1 ? b2.slice(0, MULTI_MAX).map((b, i2) => { const k = boxes.findIndex((o, i) => !out[i].err && boxSame(o, b) >= .85); return k < 0 ? undefined : { ...out[k], note: k === i2 ? out[k].note : "" }; }) : undefined;
+        const m2 = { im, multi: true, again: true, turns: 2, force: memo.force, boxes: b2, log: memo.log, ...(keep ? { out: keep } : {}) };
+        const r2 = await analyzeImage(im, mode, p => say(Math.max(.7, p.f), p.t), m2);
+        r2.forEach((d, i) => { if (d.multi) { d.qi = i + 1; d.qn = r2.length; } });
+        // 失敗が減ったときだけ使う。読めていた2枚以上が、写真全体の1件にまとまるときは使わない
+        if (r2.filter(d => d.err).length < out.length - good && !(good > 1 && r2.length < good)) {
+          if (r2.length < n) r2[0].note = fewer(n, r2.length) + (r2[0].note ? " " + r2[0].note : "");
+          return r2;
+        }
+      }
+    } catch (e) {}
+  }
+  if (memo.was > out.length) out[0].note = fewer(memo.was, out.length) + (out[0].note ? " " + out[0].note : "");
   return out;
 }
+const fewer = (a, b) => `場所を調べ直したら、レシートが${a}枚から${b}枚に変わりました。写真に写っている枚数と合っているか確かめてください。`;
 
 // 1枚だけ選んだとき・アプリ内で撮ったとき：その場で読む
 async function onReceiptFile(file, mode = "pick") {
@@ -2206,7 +2253,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "11";
+const APP_VER = "12";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
