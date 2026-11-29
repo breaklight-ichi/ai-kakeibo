@@ -253,6 +253,36 @@ select.unset{border-color:var(--warn);color:var(--warn);font-weight:700}
 #jobBar .t.moving::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 45%,transparent),transparent);animation:jobmove 1.6s linear infinite}
 @keyframes jobmove{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 @media (prefers-reduced-motion:reduce){#jobBar .t.moving::after{animation:none;opacity:.4}}
+.mgr{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed var(--line);cursor:pointer}.mgr input{margin-top:3px;flex:none}.mgd{margin:8px 0}.mgd summary{cursor:pointer}
+body.dragging::after{content:"🖼 ここで離すと、写真を読み込みます";position:fixed;inset:12px;z-index:50;display:flex;align-items:center;justify-content:center;border:3px dashed var(--accent);border-radius:18px;background:color-mix(in srgb,var(--bg) 88%,transparent);color:var(--accent);font-size:22px;font-weight:800;pointer-events:none}
+@media (min-width:900px){
+  .wrap{max-width:1600px;padding:80px 20px 16px}
+  .dock{top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--line);padding:10px 20px;z-index:15}
+  .dock .in{max-width:1560px;align-items:center}
+  .dock .in::before{content:"🧾 AI家計簿";flex:1;font-size:20px;font-weight:800}
+  .dock .pick,.dock .pick.main{flex:none;min-width:210px;padding:8px 18px}
+  .toast{bottom:28px}
+  #layout{grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:minmax(0,1fr)}
+  #layout.topbig{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+  #layout.fit #topArea{max-height:none}
+  #topArea,#layout.topbig #topArea,#layout.big #topArea{height:100%}
+  #layout.big #topArea{height:auto;align-self:start}
+  #topArea{padding:12px}
+  #bookArea{padding:12px 14px}
+  .navbar b{font-size:18px}
+  .menu{gap:10px}
+  .menu button{padding:12px 14px}
+  .menu button b{font-size:17px}
+  .menu button small{font-size:13px}
+  .menu button .v{font-size:15px}
+  .bookhead .bk,.ym{font-size:19px}
+  body:not(.fsL):not(.fsXL) #sheet table{font-size:15px}
+  .bksum{font-size:18px}.bksum small{font-size:13px}
+  .panel:has(.dsplit){max-width:1180px}
+  .dsplit{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;align-items:start}
+  .dimg{position:sticky;top:0;max-height:calc(92vh - 40px);overflow:auto}
+  .dimg .thumb{width:100%;max-height:none;margin-bottom:12px}
+}
 .nseg{display:flex;gap:0;margin:0 0 10px;border:1px solid var(--line);border-radius:999px;overflow:hidden;width:max-content}.nseg button{border:0;background:none;font:inherit;font-size:14px;padding:6px 16px;cursor:pointer;color:var(--sub)}.nseg button.on{background:var(--accent);color:var(--accent-ink);font-weight:700}
 .nsec{margin:12px 0 4px;font-weight:700;font-size:14px}.nrow{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px dashed var(--line)}.nrow .nm{flex:1;min-width:0}.nrow .nm small{display:block;color:var(--sub);font-size:12px;line-height:1.4}.nrow .v{text-align:right;font-weight:700;white-space:nowrap}.nrow .v small{display:block;font-weight:400;color:var(--sub);font-size:12px}
 .ntot{display:flex;justify-content:space-between;font-weight:700;font-size:17px;padding:10px 0 4px}.nbar{display:flex;height:18px;border-radius:6px;overflow:hidden;background:var(--line);margin:6px 0}.nbar i{display:block;height:100%}
@@ -509,19 +539,36 @@ body.fsXL .navbar b{font-size:17px}
       <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="btn sm main" id="fxAdd">固定費を登録</button></div>
     </div>
     <div class="card">
-      <h2>💾 バックアップ</h2>
-      <p class="muted" style="margin-top:0">記録はこの端末の中だけにあります。スマホをなくしたり機種を変えたりすると消えてしまうので、ときどきファイルに書き出しておきましょう。新しいスマホでそのファイルを読み込めば元に戻ります。</p>
+      <h2>💻 パソコンで使う</h2>
+      <p style="margin-top:0">パソコンの <b>Chrome</b> か <b>Edge</b> で、次のアドレスを開くと使えます。</p>
+      <div class="row"><input class="t" id="pcUrl" readonly value="https://breaklight-ichi.github.io/ai-kakeibo/" style="flex:1"><button class="btn sm" id="pcCopy">コピー</button></div>
+      <div id="pcInst" class="hidden" style="margin-top:8px"><button class="btn main" id="pcInstall">💻 このパソコンにアプリとして入れる</button></div>
+      <details style="margin-top:8px"><summary><b>アイコンから開けるようにする手順</b></summary>
+        <ol style="padding-left:20px;margin:8px 0">
+          <li>上のアドレスを開いて、この設定の画面を出します。</li>
+          <li>「💻 このパソコンにアプリとして入れる」が出ていたら押して、「インストール」を押します。</li>
+          <li>出ていないときは、アドレスの欄の右はしにある「インストール」のマークか、右上のメニュー（Chromeは「︙」、Edgeは「…」）の中の「アプリとしてインストール」に近い名前を押します（名前や場所は、ブラウザの版で変わります）。</li>
+        </ol></details>
+      <ul class="muted" style="padding-left:20px;margin:8px 0 0;font-size:13px">
+        <li>記録は、スマホとPCで<b>別々に保存</b>されます。移すときは、下の「💾 バックアップ・スマホとPCで記録を移す」を使います。同じPCでも、ChromeとEdgeの記録は別々です。</li>
+        <li>AIを使うときは、PCでも最初に1回、🔑 AIの設定に鍵を入れます（鍵はファイルでは移りません）。みんなで使うPCには鍵を入れないでください。</li>
+        <li>レシートの写真は、画面に引っぱって入れられます。何枚か一緒に入れるときは、⭐有料オプションの「まとめて読み取り」をONにします。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>💾 バックアップ・スマホとPCで記録を移す</h2>
+      <p class="muted" style="margin-top:0">記録はこの端末の中だけにあります。スマホをなくしたり機種を変えたりすると消えてしまうので、ときどきファイルに書き出しておきましょう。新しいスマホでそのファイルを読み込めば元に戻ります。<br><b>スマホとPCで記録を移すとき</b>は、片方で書き出したファイルを、もう片方で読み込んで「＋ 足し合わせる」を押します。今の記録は残ります。ファイルには家計簿の中身が入っているので、人に渡さないでください。</p>
       <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="bkImg" checked>レシート画像も入れる（ファイルが大きくなります）</label>
       <div class="row" style="margin-top:8px">
         <button class="btn sm main" id="bkOut">バックアップを書き出す</button>
-        <label class="btn sm" style="position:relative;overflow:hidden">バックアップから戻す<input type="file" accept=".json,application/json" id="bkIn" style="position:absolute;inset:0;opacity:0"></label>
+        <label class="btn sm" style="position:relative;overflow:hidden">ファイルを読み込む<input type="file" accept=".json,application/json" id="bkIn" style="position:absolute;inset:0;opacity:0"></label>
       </div>
       <div id="bkStatus"></div>
     </div>
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 7</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 8</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -1545,12 +1592,24 @@ function openEntry(id) {
   renderDraft();
 }
 
+// PCの広い画面では、左側に読める大きさの画像を出す
+let bigImg = { key: null, url: "" };
+async function showBigImg(d) {
+  if (!matchMedia("(min-width:900px)").matches) return;
+  const key = d.full || (d.hasImg && d.id) || null; if (!key) return;
+  if (bigImg.key !== key) {
+    const b = d.full || await store.getImg(d.id); if (!b || draft !== d) return;
+    if (bigImg.url) URL.revokeObjectURL(bigImg.url);
+    bigImg = { key, url: URL.createObjectURL(b) };
+  }
+  if (draft === d && $("dThumb")) $("dThumb").src = bigImg.url;
+}
 function renderDraft() {
   const d = draft; if (!d) return;
   const cats = [UNSET, ...catNames()];
   d.bag = d.bag || { has: false, price: 0 }; d.tax = d.tax || { amount: 0, incl: true };
   openPanel(`
-    ${d.thumb ? `<img class="thumb" src="${d.thumb}" alt="" id="dThumb" style="cursor:zoom-in">${(d.full || d.hasImg) ? `<p class="muted" style="text-align:center;margin:-6px 0 8px">画像を押すと大きく見られます</p>` : ""}` : ""}
+    ${d.thumb ? `<div class="dsplit"><div class="dimg"><img class="thumb" src="${d.thumb}" alt="" id="dThumb" style="cursor:zoom-in">${(d.full || d.hasImg) ? `<p class="muted" style="text-align:center;margin:-6px 0 8px">画像を押すと大きく見られます</p>` : ""}</div><div class="dform">` : ""}
     ${!d.id && !d.manual && !d.busy && d.store !== undefined && (d.items || []).length && !d.err ? `<p style="margin:0 0 4px;text-align:right"><button class="repl" id="dReport">⚑ AIの答えを報告</button></p>` : ""}
     <h2>${d.id ? "記録を直す" : d.manual ? (d.thumb ? "手で入力（写真を見ながら）" : "手で入力") : "読み取った内容"}${d.qn > 1 ? `<span class="muted" style="font-weight:400">（${d.qi}/${d.qn}枚目）</span>` : ""}${d.pid ? `<span class="muted" style="font-weight:400">（残り${(state.pending || []).length}件）</span>` : ""}</h2>
     ${d.qn > 1 && d.qi === 1 ? `<p class="note" style="margin:0 0 8px">1枚の写真から${d.qn}枚のレシートを見つけて、1枚ずつ切り分けて読みました。1枚ずつ確かめて書き込んでください。</p>` : ""}
@@ -1592,8 +1651,9 @@ function renderDraft() {
     <div class="row" style="justify-content:space-between;margin-top:10px">
       <div class="row">${d.id ? `<button class="btn warn" id="dDel">この記録を消す</button>` : ""}${d.pid ? `<button class="btn warn" id="dDrop">捨てる</button>` : ""}<button class="btn" id="dCancel">${d.pid ? "あとで" : "やめる"}</button></div>
       <button class="btn main" id="dSave">${d.id ? "保存する" : "家計簿に書き込む"}</button>
-    </div>`);
+    </div>${d.thumb ? "</div></div>" : ""}`);
   const P = $("panel");
+  if (d.thumb) showBigImg(d);
   if ($("dThumb")) $("dThumb").onclick = async () => {
     const b = d.full || (d.hasImg && d.id ? await store.getImg(d.id) : null);
     if (!b) { toast("大きい画像は保存されていません"); return; }
@@ -1798,8 +1858,8 @@ function setupBackKey() {
 
 // ===== 操作のつなぎこみ =====
 $("camFile").onchange = e => { onReceiptFile(e.target.files[0], "camera"); e.target.value = ""; };
-$("picFile").onchange = e => {
-  const fs = [...e.target.files]; e.target.value = "";
+$("picFile").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; pickPhotos(fs); };
+function pickPhotos(fs) {
   if (fs.length > 1 && !plus().batch) {
     openPanel(`<h2>⭐ まとめて読み取りは有料オプションです</h2><p>写真を2枚以上選んで裏でまとめて読む機能は、有料オプションです。今回は<b>1枚目だけ</b>をすぐ読むこともできます。</p><p class="muted">テスト版のあいだは「⚙ 設定」の「⭐ 有料オプション」で使えるようになります。</p>
       <div class="row" style="justify-content:flex-end"><button class="btn" id="plusGo">設定を開く</button><button class="btn main" id="plusOne">1枚目だけ読む</button></div>`);
@@ -1808,7 +1868,7 @@ $("picFile").onchange = e => {
     return;
   }
   if (fs.length > 1) addJobs(fs); else onReceiptFile(fs[0]);
-};
+}
 $("tplFile").onchange = e => { onTplFile(e.target.files[0]); e.target.value = ""; };
 $("tplCam").onchange = e => { onTplFile(e.target.files[0]); e.target.value = ""; };
 $("fillCam").onchange = e => { onFillFile(e.target.files[0]); e.target.value = ""; };
@@ -1826,8 +1886,14 @@ $("tplPaste").addEventListener("paste", pasteHandler(onTplFile));
 document.addEventListener("paste", e => { if (e.target.closest && e.target.closest(".paste, input, .panel")) return; const f = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith("image/"))?.getAsFile(); if (f) { e.preventDefault(); tab === "tpl" ? onTplFile(f) : tab === "bank" ? onBankFile(f) : onReceiptFile(f); } });
 ["dragover", "drop"].forEach(t => document.addEventListener(t, e => {
   if (!e.dataTransfer?.types?.includes("Files")) return; e.preventDefault();
-  if (t === "drop") { const f = e.dataTransfer.files[0]; tab === "tpl" ? onTplFile(f) : tab === "bank" ? onBankFile(f) : onReceiptFile(f); }
+  document.body.classList.toggle("dragging", t === "dragover" && $("ov").classList.contains("hidden"));
+  if (t !== "drop") return;
+  if (!$("ov").classList.contains("hidden")) { toast("今開いている画面を閉じてから、写真を入れてください"); return; }
+  const fs = [...e.dataTransfer.files].filter(isImg);
+  if (!fs.length) { toast("写真（画像のファイル）を入れてください"); return; }
+  if (tab === "tpl") onTplFile(fs[0]); else if (tab === "bank") onBankFile(fs[0]); else pickPhotos(fs);
 }));
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
 
 $("menu").addEventListener("click", e => { const b = e.target.closest("[data-page]"); if (b) goPage(b.dataset.page); });
 $("histBack").onclick = () => histMove(-1);
@@ -1918,7 +1984,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "7";
+const APP_VER = "8";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2643,6 +2709,148 @@ $("bkOut").onclick = async () => {
     $("bkStatus").innerHTML = `<p class="note" style="margin-top:8px">✓ 「${esc(filename)}」を書き出しました（約${(blob.size / 1048576).toFixed(1)}MB）。Googleドライブやパソコンなど、スマホ以外の場所にも置いておくと安心です。</p>`;
   } catch (e) { $("bkStatus").innerHTML = `<p class="muted">書き出しをやめました。</p>`; }
 };
+// ===== ファイルで足し合わせる（スマホ⇔PC）。今の記録は残し、足りない記録だけを追加する =====
+const okId = v => typeof v === "string" && /^[\w-]{1,60}$/.test(v);
+const okDate = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const okYm = v => /^\d{4}-\d{2}$/.test(v);
+const arr = v => Array.isArray(v) ? v : [];
+const obj = v => v && typeof v === "object" && !Array.isArray(v) ? v : {};
+const sameName = (a, b) => !!normName(a) && normName(a) === normName(b);
+// ファイルの中身を、使ってよい形にそろえる（おかしな行は入れない）
+function cleanState(raw) {
+  const F = JSON.parse(JSON.stringify(raw)), yenN = v => Math.round(Number(v) || 0);
+  F.entries = arr(F.entries).filter(e => e && okId(e.id) && okDate(e.date) && Array.isArray(e.items)).map(e => ({
+    ...e, store: String(e.store || ""), pay: String(e.pay || ""), memo: String(e.memo || ""), total: yenN(e.total),
+    items: e.items.filter(Boolean).map(it => ({ ...it, name: String(it.name || "品目"), price: yenN(it.price), cat: String(it.cat || UNSET) })),
+    bag: { has: !!(e.bag && e.bag.has), price: yenN(e.bag && e.bag.price) }, tax: { amount: yenN(e.tax && e.tax.amount), incl: !(e.tax && e.tax.incl === false) },
+    thumb: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(e.thumb || "") ? e.thumb : ""
+  }));
+  F.fixed = arr(F.fixed).filter(f => f && okId(f.id) && f.name && okYm(f.start)).map(f => ({ ...f, name: String(f.name), amount: yenN(f.amount), day: Math.min(31, Math.max(1, yenN(f.day))), cat: String(f.cat || UNSET) }));
+  F.loans = arr(F.loans).filter(l => l && okId(l.id) && okDate(l.date) && LOAN_SIGN[l.type]).map(l => ({ ...l, who: String(l.who || ""), memo: String(l.memo || ""), amount: yenN(l.amount) }));
+  F.banks = arr(F.banks).filter(b => b && okId(b.id)).map(b => ({ ...b, name: String(b.name || "通帳"), rows: arr(b.rows).filter(r => r && okId(r.id) && okDate(r.date)) }));
+  F.income = obj(F.income);
+  // 以前の版のファイルは、通帳の給与が「給与」の欄に足されているので取り除く（migrateBank と同じ）
+  if (!F.bankMig) F.banks.forEach(b => b.rows.forEach(r => { const x = r.income && r.in && F.income[r.date.slice(0, 7)]; if (x) x.salary = Math.max(0, (x.salary || 0) - r.in); }));
+  return F;
+}
+const entryKey = e => JSON.stringify([e.date, e.store || "", e.pay || "", e.memo || "", (e.items || []).map(i => [i.name, Number(i.price) || 0, i.cat]),
+  e.bag && e.bag.has ? Number(e.bag.price) || 0 : -1, Number(e.tax && e.tax.amount) || 0, !(e.tax && e.tax.incl === false)]);
+function mergePlan(rawF) {
+  const S = state, F = cleanState(rawF), own = new Map(S.entries.map(e => [e.id, e])), fIds = new Set(F.entries.map(e => e.id));
+  const P = { F, adds: [], same: 0, changed: [], similar: [], fixed: [], loans: [], banks: [], rows: [], income: [], incomeDiff: [], done: {}, pending: arr(F.pending).length };
+  // 固定費：同じ番号か同じ名前なら同じものとみなす
+  const fixedMap = {};
+  F.fixed.forEach(f => { const o = arr(S.fixed).find(x => x.id === f.id) || arr(S.fixed).find(x => sameName(x.name, f.name)); fixedMap[f.id] = o ? o.id : f.id; if (!o && !P.fixed.some(x => sameName(x.name, f.name))) P.fixed.push(f); });
+  Object.keys(obj(F.fixedDone)).forEach(k => { const [id, ym] = k.split("|"); if (okYm(ym) && fixedMap[id]) P.done[fixedMap[id] + "|" + ym] = true; });
+  // 通帳：同じ番号か同じ名前の口座にまとめ、同じ行（日付・金額・残高）は入れない
+  const bankMap = {}, newRowEntry = new Set(), newBanks = new Set();
+  F.banks.forEach(b => {
+    const o = arr(S.banks).find(x => x.id === b.id) || arr(S.banks).find(x => sameName(x.name, b.name));
+    if (!o) { bankMap[b.id] = b.id; newBanks.add(b.id); P.banks.push(b); return; }
+    bankMap[b.id] = o.id;
+    const left = arr(o.rows).slice(), take = fn => { const i = left.findIndex(fn); if (i < 0) return false; left.splice(i, 1); return true; };
+    const rest = b.rows.filter(r => !take(x => x.id === r.id));
+    rest.forEach(r => {
+      const hit = take(x => x.date === r.date && (x.out || 0) === (r.out || 0) && (x.in || 0) === (r.in || 0) && (x.balance == null || r.balance == null || x.balance === r.balance));
+      if (!hit) { P.rows.push({ bank: o.id, row: r }); if (r.entry) newRowEntry.add(r.entry); }
+    });
+  });
+  const used = new Set(), fixSeen = new Set(S.entries.filter(e => e.fixed).map(e => e.fixed + "|" + e.date.slice(0, 7))), seen = new Set();
+  F.entries.forEach(e0 => {
+    if (seen.has(e0.id)) return; seen.add(e0.id);
+    const e = { ...e0 };
+    if (e.fixed) { const o = arr(S.fixed).find(x => sameName(x.name, e.store)); e.fixed = fixedMap[e.fixed] || (o && o.id) || e.fixed; }
+    if (e.bank) e.bank = bankMap[e.bank] || e.bank;
+    const o = own.get(e.id);
+    if (o) { if (entryKey(o) === entryKey(e)) P.same++; else P.changed.push({ own: o, inc: e }); return; }
+    if (e.fixed) { const k = e.fixed + "|" + e.date.slice(0, 7); if (fixSeen.has(k)) { P.same++; return; } fixSeen.add(k); if (okId(e.fixed)) P.done[k] = true; P.adds.push(e); return; }
+    if (e.bank) { if (newBanks.has(e0.bank) || newRowEntry.has(e0.id)) P.adds.push(e); else P.same++; return; }
+    const st = normName(e.store).slice(0, 4);
+    const dup = S.entries.find(x => !fIds.has(x.id) && !used.has(x.id) && !x.bank && !x.fixed && x.date === e.date && Math.abs(entrySum(x) - entrySum(e)) < 1 && (!st || !x.store || normName(x.store).slice(0, 4) === st));
+    if (dup) { used.add(dup.id); P.similar.push({ own: dup, inc: e }); } else P.adds.push(e);
+  });
+  F.loans.forEach(l => { if (!arr(S.loans).some(x => x.id === l.id || (x.who === l.who && x.type === l.type && x.amount === l.amount && x.date === l.date))) P.loans.push(l); });
+  // 収入：今の端末で空いている所だけ入れる。両方に金額があって違うときは選ぶ
+  Object.entries(F.income).forEach(([ym, x]) => {
+    if (!okYm(ym) || !x || typeof x !== "object") return;
+    const o = obj(S.income)[ym];
+    if (!o || !Object.keys(o).length) { if (Object.keys(x).length) P.income.push({ ym, all: x }); return; }
+    const chk = (k, label, a, b) => { b = Number(b) || 0; a = Number(a) || 0; if (!b || a === b) return; (a ? P.incomeDiff : P.income).push({ ym, k, label, a, b }); };
+    chk("salary", "給与", o.salary, x.salary); chk("other", "その他の収入", o.other, x.other);
+    Object.entries(obj(x.ext)).forEach(([n, v]) => chk("ext:" + n, n, obj(o.ext)[n], v));
+  });
+  return P;
+}
+// pick：選んだ「同じかも」「内容が違う」「収入が違う」「固定費」の番号
+async function applyMerge(P, images, pick) {
+  const sim = P.similar.filter((_, i) => pick.sim.has(i)).map(x => x.inc), chg = P.changed.filter((_, i) => pick.chg.has(i));
+  const put = [...P.adds, ...sim, ...chg.map(x => x.inc)], imgOk = new Set();
+  for (const e of put) { const u = obj(images)[e.id]; if (typeof u === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(u)) { try { if (await store.putImg(e.id, dataUrlToBlob(u))) imgOk.add(e.id); } catch (_) {} } }
+  // ここから下は途中で待たない（裏の読み取りと混ざらないように）
+  const S = state, before = JSON.stringify(S), have = new Set(S.entries.map(e => e.id));
+  [...P.adds, ...sim].forEach(e => { if (!have.has(e.id)) { have.add(e.id); S.entries.push({ ...e, hasImg: imgOk.has(e.id) }); } });
+  chg.forEach(({ own, inc }) => { const i = S.entries.findIndex(x => x.id === own.id); if (i >= 0) S.entries[i] = { ...inc, hasImg: imgOk.has(inc.id) || !!S.entries[i].hasImg, thumb: inc.thumb || S.entries[i].thumb || "" }; });
+  const F = P.F, fill = k => { S[k] = { ...obj(F[k]), ...obj(S[k]) }; };
+  fill("dict"); fill("bankDict"); fill("review");
+  S.fixed = arr(S.fixed); S.fixedDone = { ...P.done, ...obj(S.fixedDone) };
+  const addFixed = P.fixed.filter((_, i) => pick.fix.has(i)); S.fixed.push(...addFixed);
+  S.loans = arr(S.loans).concat(P.loans);
+  S.banks = arr(S.banks).concat(P.banks);
+  P.banks.forEach(b => Object.entries(obj(F.bankOff)).forEach(([k, v]) => { if (k.startsWith(b.id + "|")) { S.bankOff = S.bankOff || {}; if (!(k in S.bankOff)) S.bankOff[k] = v; } }));
+  P.rows.forEach(({ bank, row }) => { const b = S.banks.find(x => x.id === bank); if (b) (b.rows = b.rows || []).push(row); });
+  S.income = obj(S.income);
+  [...P.income, ...P.incomeDiff.filter((_, i) => pick.inc.has(i))].forEach(r => {
+    if (r.all) { S.income[r.ym] = r.all; return; }
+    const x = S.income[r.ym] = S.income[r.ym] || {};
+    if (r.k.startsWith("ext:")) (x.ext = x.ext || {})[r.k.slice(4)] = r.b; else x[r.k] = r.b;
+  });
+  if (F.need) { const N = needSt(); arr(F.need.items).forEach(n => { if (n && okId(n.id) && !N.items.some(x => x.id === n.id || sameName(x.label, n.label))) N.items.push(n); }); N.util = { ...obj(F.need.util), ...N.util }; }
+  // 足した記録で使っている費目が無ければ、表に足す（無いと「未設定」になってしまうため）
+  const cats = [], special = [UNSET, EXTRA, LOANCAT, ""];
+  [...put.flatMap(e => e.items.map(i => i.cat)), ...addFixed.map(f => f.cat)].forEach(c => { if (!special.includes(c) && !catNames().includes(c)) { const t = arr(F.tpl && F.tpl.categories).find(x => x && x.name === c); S.tpl.categories.push({ name: c, budget: (t && Number(t.budget)) || null }); cats.push(c); } });
+  applyFixed(); await save(); render();
+  return { n: P.adds.length + sim.length, chg: chg.length, cats, before, after: mergeSig(), newImgs: [...P.adds, ...sim].map(e => e.id).filter(id => imgOk.has(id)), chgImgs: chg.some(x => imgOk.has(x.inc.id)), old: put.map(e => e.date.slice(0, 7)).sort()[0] };
+}
+// 裏の読み取りや画面の設定は、変わっていても「元に戻す」に影響させない
+const mergeSig = () => JSON.stringify({ ...state, jobs: 0, pending: 0, jobTotal: 0, ui: 0 });
+function showMerge(j) {
+  const P = mergePlan(j.state), el = $("bkStatus"), imgs = obj(j.images);
+  const line = e => `${e.date.slice(0, 4)}/${md(e.date)} ${esc(e.store || "（店名なし）")} ${yen(entrySum(e))}`;
+  const box = (g, i, on, t) => `<label class="mgr"><input type="checkbox" data-mg="${g}" data-i="${i}"${on ? " checked" : ""}><span>${t}</span></label>`;
+  const part = (t, note, rows) => rows.length ? `<details class="mgd"${rows.length <= 10 ? " open" : ""}><summary><b>${t}：${rows.length}件</b></summary><p class="muted" style="margin:2px 0;font-size:12px">${note}</p>${rows.join("")}</details>` : "";
+  const other = [P.loans.length && `貸し借り${P.loans.length}件`, P.banks.length && `通帳${P.banks.length}口座`, P.rows.length && `通帳の行${P.rows.length}行`, P.income.length && `収入${P.income.length}か所`].filter(Boolean);
+  const yms = [...new Set(P.adds.map(e => e.date.slice(0, 7)))].sort();
+  el.innerHTML = `<div class="note" style="margin-top:8px"><b>足し合わせる前の確認</b>（まだ何も変わっていません）
+    <p style="margin:6px 0"><b>追加する記録：${P.adds.length}件</b>${yms.length ? `（${yms.map(y => `${y.slice(0, 4)}年${+y.slice(5)}月`).join("・")}）` : ""}<br>もう入っている記録：${P.same}件（入れません）${other.length ? `<br>ほかに追加：${other.join("・")}` : ""}</p>
+    ${part("同じレシートかもしれない記録", "日付・金額・店名が同じです。別の買い物のときだけ、✓を入れると追加します。", P.similar.map((x, i) => box("sim", i, false, `${line(x.inc)}`)))}
+    ${part("内容が違う記録", "片方で直した記録です。ファイルの方を使うときだけ、✓を入れます。", P.changed.map((x, i) => box("chg", i, false, `今：${line(x.own)}（${x.own.items.length}品）<br>ファイル：${line(x.inc)}（${x.inc.items.length}品）${entrySum(x.own) === entrySum(x.inc) ? "<br>品名・費目などが違います" : ""}`)))}
+    ${part("金額が違う収入", "ファイルの方を使うときだけ、✓を入れます。", P.incomeDiff.map((x, i) => box("inc", i, false, `${x.ym.slice(0, 4)}年${+x.ym.slice(5)}月 ${esc(x.label)}：今 ${yen(x.a)} ／ ファイル ${yen(x.b)}`)))}
+    ${part("新しい固定費", "追加すると、この端末でも毎月自動で書き込みます。いらないものは✓を外します。", P.fixed.map((f, i) => box("fix", i, true, `${esc(f.name)} ${yen(f.amount)}（毎月${f.day === 31 ? "月末" : f.day + "日"}）`)))}
+    <p class="muted" style="margin:6px 0;font-size:12px">前に消した記録も、ファイルに残っていれば追加されます。財布の残高・貯金・家計簿の形・AIの鍵は、この端末のままです。${P.pending ? `ファイルを書き出したときに「確認して書き込む」前だった${P.pending}件は入りません。` : ""}</p>
+    <div class="row"><button class="btn sm main" id="mgGo">足し合わせる</button><button class="btn sm" id="mgNo">やめる</button></div></div>`;
+  $("mgNo").onclick = () => { el.innerHTML = ""; };
+  $("mgGo").onclick = async () => {
+    $("mgGo").disabled = $("mgNo").disabled = true; $("mgGo").textContent = "足し合わせています…";
+    const pick = { sim: new Set(), chg: new Set(), inc: new Set(), fix: new Set() };
+    el.querySelectorAll("[data-mg]").forEach(c => { if (c.checked) pick[c.dataset.mg].add(+c.dataset.i); });
+    const R = await applyMerge(P, imgs, pick);
+    el.innerHTML = `<div class="note" style="margin-top:8px">✓ 足し合わせました（追加 ${R.n}件${R.chg ? `・入れ替え ${R.chg}件` : ""}）。${R.cats.length ? `<br>費目「${R.cats.map(esc).join("」「")}」を表に足しました。` : ""}
+      ${R.old && state.startYm && R.old < state.startYm ? `<br>⚠ 「家計簿をつけ始めた月」（${state.startYm.slice(0, 4)}年${+state.startYm.slice(5)}月）より前の記録があります。繰り越しにも入れるときは、「💰 収入・繰越」の「家計簿をつけ始めた月」を${R.old.slice(0, 4)}年${+R.old.slice(5)}月にしてください。` : ""}
+      ${R.chgImgs ? "" : `<br><button class="btn sm" id="mgUndo" style="margin-top:6px">↩ 足し合わせる前に戻す</button><br><span class="muted" style="font-size:12px">ほかの操作をする前・アプリを閉じる前だけ使えます</span>`}</div>`;
+    if ($("mgUndo")) $("mgUndo").onclick = async () => {
+      if (mergeSig() !== R.after) { toast("足し合わせたあとに記録や設定が変わったので、戻せません"); return; }
+      const { jobs, pending, jobTotal, ui: u } = state;
+      state = Object.assign(JSON.parse(R.before), { jobs, pending, jobTotal, ui: u });
+      await store.delImgs(R.newImgs); await save(); render();
+      el.innerHTML = `<p class="note" style="margin-top:8px">↩ 足し合わせる前に戻しました。</p>`;
+    };
+  };
+}
+$("pcCopy").onclick = async () => { try { await navigator.clipboard.writeText($("pcUrl").value); toast("アドレスをコピーしました"); } catch (e) { $("pcUrl").select(); toast("選んだアドレスをコピーしてください"); } };
+let pcPrompt = null;
+addEventListener("beforeinstallprompt", e => { if (!matchMedia("(min-width:900px)").matches) return; e.preventDefault(); pcPrompt = e; $("pcInst").classList.remove("hidden"); });
+addEventListener("appinstalled", () => { pcPrompt = null; $("pcInst").classList.add("hidden"); });
+$("pcInstall").onclick = async () => { const p = pcPrompt; if (!p) return; pcPrompt = null; $("pcInst").classList.add("hidden"); p.prompt(); };
 let pendingBk = null;
 $("bkIn").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -2650,10 +2858,13 @@ $("bkIn").onchange = async e => {
     const j = JSON.parse(await f.text());
     if (j.app !== "ai-receipt-kakeibo" || !j.state || !Array.isArray(j.state.entries)) throw 0;
     pendingBk = j;
-    $("bkStatus").innerHTML = `<p class="note" style="margin-top:8px">${esc(j.savedAt ? j.savedAt.slice(0, 10) : "")} のバックアップ（記録 ${j.state.entries.length}件・画像 ${Object.keys(j.images || {}).length}枚）です。<br>読み込むと、今この端末にある記録は置き換わります。<br><button class="btn sm main" id="bkGo" style="margin-top:6px">置き換えて読み込む</button> <button class="btn sm" id="bkNo" style="margin-top:6px">やめる</button></p>`;
+    $("bkStatus").innerHTML = `<p class="note" style="margin-top:8px">${esc(j.savedAt ? j.savedAt.slice(0, 10) : "")} のバックアップ（記録 ${j.state.entries.length}件・画像 ${Object.keys(j.images || {}).length}枚）です。<br><button class="btn sm main" id="bkMerge" style="margin-top:6px">＋ 足し合わせる（今の記録を残す）</button> <button class="btn sm" id="bkNo" style="margin-top:6px">やめる</button><br><span class="muted" style="font-size:12px">${state.entries.length ? `機種変更のときなど、この端末の記録 ${state.entries.length}件${(state.pending || []).length ? `と、書き込む前の${state.pending.length}件` : ""}を消して、ファイルの中身だけにするとき：` : "この端末にはまだ記録がありません。家計簿の形（表の費目など）もファイルと同じにするとき："}</span><br><button class="btn sm${state.entries.length || (state.pending || []).length ? " warn" : ""}" id="bkGo" style="margin-top:4px">全部入れ替える</button></p>`;
+    $("bkMerge").onclick = () => { const k = pendingBk; pendingBk = null; if (k) try { showMerge(k); } catch (err) { $("bkStatus").innerHTML = `<p class="err">ファイルの中身を読めませんでした。記録は変わっていません。</p>`; } };
     $("bkNo").onclick = () => { pendingBk = null; $("bkStatus").innerHTML = ""; };
     $("bkGo").onclick = async () => {
       const j = pendingBk; if (!j) return;
+      if (jobsRunning) { toast("レシートの読み取りが終わってからにしてください"); return; }
+      if ((state.entries.length || (state.pending || []).length) && !$("bkGo").dataset.sure) { $("bkGo").dataset.sure = 1; $("bkGo").textContent = "もう一度押すと、この端末の記録を消して入れ替えます"; return; }
       await store.delImgs(state.entries.map(x => x.id));
       state = Object.assign({ dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, jobs: [], pending: [], jobTotal: 0 }, j.state);
       for (const [id, u] of Object.entries(j.images || {})) { try { await store.putImg(id, dataUrlToBlob(u)); } catch (_) {} }
