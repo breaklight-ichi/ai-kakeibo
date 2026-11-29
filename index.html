@@ -570,7 +570,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 17</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 18</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -750,7 +750,49 @@ const ERR = {
   invalid_json: "うまく読み取れませんでした。もう一度お試しください。",
   refused: "この画像は読み取れませんでした。別の画像でお試しください。"
 };
-const errMsg = e => ERR[e && e.code] || "AIでうまく読み取れませんでした。明るい場所で、レシート全体が入るように撮り直してください。";
+// ===== AIの回数などの制限（429） =====
+// Googleの返事から、制限の種類を読み取る。day＝1日／minute＝1分あたり／none＝上限が0（このAIは使えない）／unknown＝分からない
+function limitInfo(text) {
+  let d = null; try { d = JSON.parse(text); } catch (e) {}
+  const err = ((Array.isArray(d) ? d[0] : d) || {}).error || {}, det = Array.isArray(err.details) ? err.details : [];
+  const type = x => String((x && x["@type"]) || "");
+  const vs = det.filter(x => type(x).includes("QuotaFailure")).flatMap(x => Array.isArray(x.violations) ? x.violations : []).filter(Boolean);
+  const ids = vs.map(v => String(v.quotaId || "").replace(/[^A-Za-z-]/g, "").slice(0, 70)).filter(Boolean);
+  const num = v => v && v.quotaValue !== undefined && /^\d+$/.test(String(v.quotaValue)) ? Number(v.quotaValue) : null;
+  const pick = re => vs.find(v => re.test(String(v.quotaId || "")));
+  const zero = vs.find(v => num(v) === 0), day = pick(/PerDay/i), min = pick(/PerMinute/i);
+  const retry = det.find(x => type(x).includes("RetryInfo")), sec = retry ? parseFloat(retry.retryDelay) : NaN;
+  const kind = zero ? "none" : day ? "day" : min ? "minute" : "unknown";
+  return { kind, value: num(zero || day || min), wait: Number.isFinite(sec) && sec > 0 ? Math.ceil(sec) : 0, id: ids.join("+").slice(0, 140) };
+}
+// 1日の回数が戻る時刻（アメリカ太平洋時間の午前0時。夏時間も自動で計算する）。計算できなければ 0
+function limitReset(now = Date.now()) {
+  try {
+    const f = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "2-digit", hourCycle: "h23" }), H = 3600000;
+    for (let t = (Math.floor(now / H) + 1) * H, i = 0; i < 26; i++, t += H) if (Number(f.format(t)) % 24 === 0) return t;
+  } catch (e) {}
+  return 0;
+}
+const whenText = t => { const d = new Date(t); return `${d.getMonth() + 1}月${d.getDate()}日の${d.getHours()}時${d.getMinutes() ? d.getMinutes() + "分" : ""}ごろ`; };
+// 全部のAIが使えなかったとき、まとめて1つの種類にする。使えるようになるかもしれないAIが残っていれば、1日の制限とは決めつけない
+function limitSum(fails) {
+  const ls = fails.filter(f => f.fail === "rate_limited").map(f => f.lim || { kind: "unknown", wait: 0 });
+  const other = fails.some(f => f.fail !== "rate_limited" && f.fail !== "model"), has = k => ls.some(l => l.kind === k);
+  const limit = has("minute") ? "minute" : other || has("unknown") ? "unknown" : has("day") ? "day" : "none";
+  const waits = ls.filter(l => l.kind === "minute" && l.wait).map(l => l.wait);
+  return { limit, wait: limit === "minute" && waits.length ? Math.min(...waits) : 0, at: limit === "day" || limit === "unknown" ? limitReset() : 0 };
+}
+const dayText = at => `AIを1日に使える上限に達しました。${at ? `${whenText(at)}に戻ります` : "アメリカ太平洋時間の午前0時に戻ります（日本では16時か17時ごろ）"}。急ぐときは、手で入力できます。`;
+function limitText(e) {
+  if (!e || e.code !== "rate_limited" || !e.limit) return "";
+  if (e.limit === "day") return dayText(e.at);
+  if (e.limit === "minute") return `AIに短い時間で聞ける上限に達しました。${e.wait ? `${e.wait}秒ほど` : "1分ほど"}待ってから、もう一度お試しください。`;
+  if (e.limit === "none") return "この鍵で使えるAIの上限が0になっています。時間がたっても戻らないことがあります。Google AI Studio で、鍵のプロジェクトの制限を確かめてください。手で入力する機能は使えます。";
+  return `AIを使える上限に達しましたが、制限の種類は分かりませんでした。少し待ってから、もう一度お試しください。${e.at ? `1日の上限なら、${whenText(e.at)}に戻ります。` : ""}`;
+}
+// 記録用の短い言葉（鍵やメッセージの文は入れない）
+const limitTag = l => `[${{ day: "1日", minute: "1分", none: "上限0", unknown: "種類不明" }[l.kind]}${l.value !== null ? ":" + l.value : ""}${l.wait ? ":待ち" + l.wait + "s" : ""}${l.id ? ":" + l.id : ""}]`;
+const errMsg = e => limitText(e) || ERR[e && e.code] || "AIでうまく読み取れませんでした。明るい場所で、レシート全体が入るように撮り直してください。";
 
 // ===== Gemini（使う人の鍵で、端末から直接Googleに送る。運営者には何も届かない） =====
 const GEM = {
@@ -819,17 +861,17 @@ async function geminiCall(body, onText, stop, tier, info) {
         if (done) return; live--;
         if (r.text !== undefined) { if (info) info.model = m; finish(ok, r.text); return; }
         if (r.fatal) { finish(ng, { code: r.fatal }); return; }
-        fails.push(r.fail);
+        fails.push(r);
         // 返事を書き始めていたAIが失敗したら、ほかのAIが遅いときに、また次のAIへ聞けるようにする
         if (leader === m) { leader = ""; first = false; }
-        if (!live || !first) { if (next < list.length) { note("AIが混んでいるので、別のAIに聞いています"); start(); } else if (!live) finish(ng, { code: RANK.find(c => fails.includes(c)) || "busy" }); }
+        if (!live || !first) { if (next < list.length) { note(r.fail === "rate_limited" ? "このAIは上限に達したので、別のAIに聞いています" : "AIが混んでいるので、別のAIに聞いています"); start(); } else if (!live) { const code = RANK.find(c => fails.some(f => f.fail === c)) || "busy"; finish(ng, { code, ...(code === "rate_limited" ? limitSum(fails) : {}) }); } }
       });
       if (next < list.length) timer = setTimeout(() => { if (!done && !first) { note("返事が遅いので、別のAIにも聞いています"); start(); } }, HEDGE_MS);
     };
     const run = async m => {
       const ctl = new AbortController(); ctls.add(ctl);
       const t0 = Date.now(), log = x => trail.push(`${m.replace("gemini-", "")}:${x} ${Math.round((Date.now() - t0) / 1000)}秒`);
-      const cool = () => { GEM.cool[m] = Date.now() + 60000; };
+      const cool = until => { GEM.cool[m] = until || Date.now() + 60000; };
       const onFirst = () => { first = true; if (!leader) leader = m; };
       const say = onText ? t => { if (!done && leader === m) onText(t); } : null;
       const go = b => geminiOnce(m, key, b, say, stop, ctl, onFirst);
@@ -839,11 +881,12 @@ async function geminiCall(body, onText, stop, tier, info) {
           const b2 = JSON.parse(JSON.stringify(body)); delete b2.generationConfig.thinkingConfig; r = await go(b2);
         }
         if (r.text) return { text: r.text };
-        const t = r.errText || "", msg = (t.match(/"message":\s*"([^"]{0,80})/) || [])[1] || "";
-        if (!(r.err && r.err.code === "cancelled")) log(`${r.status || (r.err && r.err.code)}${msg ? " " + msg : ""}`);
+        const t = r.errText || "", msg = (t.match(/"message":\s*"([^"]{0,80})/) || [])[1] || "", lim = r.status === 429 ? limitInfo(t) : null;
+        if (!(r.err && r.err.code === "cancelled")) log(`${r.status || (r.err && r.err.code)}${lim ? limitTag(lim) : ""}${msg ? " " + msg : ""}`);
         if (r.err) { if (r.err.code === "slow") cool(); return { fail: r.err.code }; }
         if (r.status === 404) { GEM.dead[m] = 1; return { fail: "model" }; }
-        if (r.status === 429) { cool(); return { fail: "rate_limited" }; }
+        // 1日の上限・上限0のAIは、戻るまであと回しにする（ほかが全部だめなときだけ試す）
+        if (r.status === 429) { cool(lim.kind === "day" ? limitReset() : lim.kind === "none" ? Date.now() + 86400000 : lim.wait ? Date.now() + lim.wait * 1000 : 0); return { fail: "rate_limited", lim }; }
         if (r.status === 503 || r.status === 500) { cool(); return { fail: "busy" }; }
         if (/API_KEY_INVALID|API key not valid|invalid api key/i.test(t)) return { fatal: "bad_key" };
         if (r.status === 401 || r.status === 403) return { fatal: "key_denied" };
@@ -1652,7 +1695,8 @@ const isBusy = e => !!e && ["busy", "slow", "rate_limited", "offline"].includes(
 // 記録用：うまくいかなかったAIと時間（メッセージの文は入れない）
 const trailText = info => info && info.trail && info.trail.length ? `（${info.trail.map(t => t.replace(/^(\S+).*?(\d+秒)$/, "$1 $2")).join("、")}）` : "";
 const failDraft = (d, e, extra) => {
-  if (isBusy(e)) extra = "\n写真は撮り直さなくて大丈夫です。少し待ってから、画像の上に出ている「🔄 この向きで読み直す」か「✂ 切り分けて読み直す」を押してください。"; d.busy = false; d.err = ((e && e.message && e.code === "refused") ? "読み取れませんでした：" + e.message : errMsg(e)) + (extra || ""); d.items = [{ name: "", price: 0, cat: UNSET }]; return d; };
+  if (e && e.code === "rate_limited" && ["day", "none"].includes(e.limit)) extra = "\n写真は撮り直さなくて大丈夫です。AIがまた使えるようになったら、同じ写真をもう一度読み込んでください（この画面を開いたままなら、「🔄」か「✂」も使えます）。";
+  else if (isBusy(e)) extra = "\n写真は撮り直さなくて大丈夫です。少し待ってから、画像の上に出ている「🔄 この向きで読み直す」か「✂ 切り分けて読み直す」を押してください。"; d.busy = false; d.err = ((e && e.message && e.code === "refused") ? "読み取れませんでした：" + e.message : errMsg(e)) + (extra || ""); d.items = [{ name: "", price: 0, cat: UNSET }]; return d; };
 const fillDraft = (d, r) => { Object.assign(d, r, { busy: false }); if (!d.items.length) d.items = [{ name: "", price: d.total, cat: UNSET }]; return d; };
 const FATAL = ["no_key", "bad_key", "key_denied", "rate_limited", "offline"];
 // 1枚の写真を読んで、レシートごとの下書きを返す
@@ -1740,7 +1784,7 @@ async function analyzeImage(im, mode, status, memo = {}) {
     const turned = { n: 0, set: x => { c = x; } };
     const read = () => upright(c, (x, t) => timed(`${i + 1}枚目`, async () => readReceipt(await shrink(x, 2400, .9).toBlob(), true, false, t, { info })), turned);
     try { r = await read(); }
-    catch (e) { if (e && FATAL.includes(e.code)) throw e; err = e; }
+    catch (e) { if (e && FATAL.includes(e.code)) { dbg.push(`切り抜き${i + 1} 失敗:${e.code}${trailText(info)}`); throw e; } err = e; }
     // 店名だけなど、品目も金額も読めていないものは、失敗として扱う
     if (r && !r[0].total && !(r[0].items || []).some(it => it.price)) { r = null; err = { code: "refused", message: "品目と金額が見つかりません" }; }
     dbg.push(`切り抜き${i + 1} ${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.w)},${Math.round(b.h)} → ${r ? "読めた" : `失敗:${(err && err.code) || "?"}`}${trailText(info)}`);
@@ -1755,7 +1799,8 @@ async function analyzeImage(im, mode, status, memo = {}) {
     out[i] = d; step();
   };
   const res = await Promise.allSettled(boxes.map(readCrop));
-  const ng = res.find(r => r.status === "rejected"); if (ng) throw ng.reason;
+  const ngs = res.filter(r => r.status === "rejected").map(r => r.reason);
+  if (ngs.length) throw ["minute", "unknown", "day", "none"].map(k => ngs.find(e => e && e.limit === k)).find(Boolean) || ngs[0];
   const again = out.map((d, i) => d.retry ? i : -1).filter(i => i >= 0);
   if (again.length) {
     dbg.push(`混雑のため10秒待って${again.length}枚をやり直し`); say(.7, `AIが混み合っているので、10秒待ってから${again.length}枚を読み直します`); await sleep(10000);
@@ -1827,7 +1872,7 @@ async function onReceiptFile(file, mode = "pick") {
 }
 
 // ===== 何枚もまとめて選んだとき：裏で順番に読む（待っている間はほかの画面を使える） =====
-let jobsRunning = false, jobsStopped = "";
+let jobsRunning = false, jobsStopped = "", jobDbg = "";
 async function addJobs(files) {
   if (jobPrep) { toast("前に選んだ写真を準備しています。終わってから選んでください"); return; }
   files = files.filter(isImg);
@@ -1865,7 +1910,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function runJobs() {
   if (jobsRunning || !(state.jobs || []).length) return;
   if (!sample) { jobsStopped = ERR.no_key; renderJobBar(); return; }
-  jobsRunning = true; jobsStopped = ""; jobFrac = 0; jobStat = "";
+  jobsRunning = true; jobsStopped = ""; jobDbg = ""; jobFrac = 0; jobStat = "";
   const run0 = Date.now(), log = []; let photos = 0, got = 0, missing = 0;
   jobStep("写真を開いています");
   const tick = setInterval(jobTick, 1000);
@@ -1883,8 +1928,14 @@ async function runJobs() {
         for (let tries = 0; tries < 4 && !ds; tries++) {
           try { ds = await analyzeImage(im, "pick", p => { jobFrac = Math.max(jobFrac, p.f); jobStep(p.t); }, memo); }
           catch (e) {
-            if (e && e.code === "rate_limited" && tries < 3) { jobStep(`AIが混み合っているので、${30 * (tries + 1)}秒待ってから続きを読みます`); await sleep(30000 * (tries + 1)); continue; }
-            jobsStopped = errMsg(e); break;
+            const stopNow = !!e && ["day", "none"].includes(e.limit); // 待っても、すぐには使えるようにならない
+            if (e && e.code === "rate_limited" && !stopNow && tries < 3) {
+              const sec = e.limit === "minute" && e.wait ? Math.min(120, Math.max(10, e.wait + 3)) : 30 * (tries + 1);
+              jobStep(`${e.limit === "minute" ? "短い時間に聞ける上限に達した" : "AIの上限に達したか、混み合っている"}ので、${sec}秒待ってから続きを読みます`); await sleep(sec * 1000); continue;
+            }
+            jobsStopped = errMsg(e); jobDbg = dbgText(memo);
+            if (e && e.limit === "day" && e.at) { state.limitUntil = e.at; save(); }
+            break;
           }
         }
       } else ds = [failDraft(blankDraft("", null), { message: OPEN_ERR, code: "refused" })];
@@ -1898,7 +1949,7 @@ async function runJobs() {
       delete d.qi; delete d.qn;
       (state.pending = state.pending || []).push(d);
     }
-    log.push(...(memo.log || [])); photos++; got += (ds || []).length;
+    delete state.limitUntil; log.push(...(memo.log || [])); photos++; got += (ds || []).length;
     state.jobs.shift(); store.delImgs(["j-" + job.jid]); memJobs.delete(job.jid); jobSub = ""; jobFrac = 0;
     save(); renderJobBar();
     if (state.jobs.length) await sleep(300);
@@ -1935,14 +1986,17 @@ function renderJobBar() {
     h += `<div class="row" style="justify-content:space-between"><b>${jobsStopped ? "⏸ 読み取りが止まっています" : "🧾 まとめて読み取り中…"}</b><span class="muted">写真 ${done}/${total}枚</span></div>
       <div class="bar" style="grid-template-columns:1fr;margin:6px 0"><span class="t${jobsRunning && !jobsStopped ? " moving" : ""}"><i style="width:${total ? Math.min(100, (done + (jobsRunning ? jobFrac : 0)) / total * 100) : 0}%"></i></span></div>
       ${jobsRunning && !jobsStopped && jobSub ? `<p style="margin:0 0 4px;font-size:13px"><b>${Math.min(done + 1, total)}枚目の写真：${esc(jobSub)}</b>　<span class="muted" id="jobSec">${secText((Date.now() - jobT0) / 1000)}経過</span><br><span class="muted" id="jobNote"></span></p>` : ""}
-      ${jobsStopped ? `<p class="err" style="margin:0">${esc(jobsStopped)}</p><div class="row" style="margin-top:6px"><button class="btn sm main" id="jobResume">続きから読む</button><button class="btn sm warn" id="jobClear">残りをやめる</button></div>`
+      ${jobsStopped ? `<p class="err" style="margin:0">${esc(jobsStopped)}</p><div class="row" style="margin-top:6px"><button class="btn sm main" id="jobResume">続きから読む</button><button class="btn sm warn" id="jobClear">残りをやめる</button></div>${jobDbg ? `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">🔎 読み取りの記録（うまくいかないとき用）</summary><p class="muted" style="margin:4px 0;font-size:12px">使ったAIの名前、制限の種類や上限の数、場所の数字などです。レシートの画像・店名・金額・鍵は入りません。</p><textarea class="t" id="jobDbgT" rows="4" readonly style="width:100%;font-size:12px">${esc(jobDbg)}</textarea><button class="btn sm" id="jobDbgCopy">記録をコピー</button></details>` : ""}`
         : `<p class="muted" style="margin:0;font-size:12px">この間、ほかの画面を使えます。アプリを閉じると止まりますが、次に開いたときに続きから読みます。</p>`}`;
   }
   if (pend) h += `<div class="row" style="justify-content:space-between;${jobs ? "margin-top:10px;border-top:1px dashed var(--line);padding-top:10px" : ""}"><span><b>✓ 読み取り済み ${pend}件</b><br><span class="muted" style="font-size:12px">まだ家計簿には入っていません</span>${!jobs && jobStat ? `<br><span class="muted" style="font-size:12px">⏱ ${esc(jobStat)}</span>` : ""}</span><button class="btn sm main" id="pendGo">確認して書き込む</button></div>`;
   bar.innerHTML = h;
   if ($("pendGo")) $("pendGo").onclick = () => { const list = state.pending.slice(); queue = list.slice(1); showDraft(list[0]); };
   if ($("jobResume")) $("jobResume").onclick = () => { jobsStopped = ""; runJobs(); };
-  if ($("jobClear")) $("jobClear").onclick = () => { store.delImgs(state.jobs.map(j => "j-" + j.jid)); memJobs.clear(); state.jobs = []; state.jobTotal = 0; jobsStopped = ""; save(); renderJobBar(); };
+  if ($("jobDbgCopy")) $("jobDbgCopy").onclick = async () => { try { await navigator.clipboard.writeText(jobDbg); toast("記録をコピーしました"); } catch (e) { $("jobDbgT").select(); toast("選んだ文字をコピーしてください"); } };
+  if ($("jobClear")) $("jobClear").onclick = () => {
+    if (!$("jobClear").dataset.sure) { $("jobClear").dataset.sure = 1; $("jobClear").textContent = "もう一度押すと、読み取り待ちの写真を消します"; return; }
+    delete state.limitUntil; store.delImgs(state.jobs.map(j => "j-" + j.jid)); memJobs.clear(); state.jobs = []; state.jobTotal = 0; jobsStopped = ""; save(); renderJobBar(); };
 }
 // 読み取り済みの下書きを開く（大きい画像は保存場所から出す）
 function showDraft(d) {
@@ -2428,8 +2482,9 @@ $("keySave").onclick = async () => {
   const old = GEM.get();
   if (!GEM.set(k)) { $("keyMsg").textContent = "この端末に保存できませんでした（プライベートモードでは保存できません）。"; return; }
   $("keySave").disabled = true; $("keyMsg").textContent = "Geminiにつながるか試しています…";
+  if (k !== old) { GEM.cool = {}; GEM.dead = {}; delete state.limitUntil; save(); }
   try { await gemText.test(); if (ui().noAI) { delete ui().noAI; save(); } $("keyInput").value = ""; $("keyMsg").textContent = "✓ つながりました！AIでレシートを読めます。"; }
-  catch (e) { const ng = e && (e.code === "bad_key" || e.code === "key_denied"); if (ng) GEM.set(old); else $("keyInput").value = ""; $("keyMsg").textContent = (ERR[e && e.code] || "うまくいきませんでした。") + (ng ? "" : "（鍵は保存しました。つながったときに、レシートを読んで試してください）"); }
+  catch (e) { const ng = e && (e.code === "bad_key" || e.code === "key_denied"); if (ng) GEM.set(old); else $("keyInput").value = ""; $("keyMsg").textContent = (limitText(e) || ERR[e && e.code] || "うまくいきませんでした。") + (ng ? "" : "（鍵は保存しました。つながったときに、レシートを読んで試してください）"); }
   finally { $("keySave").disabled = false; refreshAI(); if (sample && (state.jobs || []).length) runJobs(); }
 };
 $("keyDel").onclick = e => {
@@ -2480,7 +2535,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "17";
+const APP_VER = "18";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -3775,7 +3830,8 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
   if (s && s.__at) save(); // 別の場所の新しい記録を使ったときも、ふだんの場所へ書き戻す
   showRescue(); checkPickMark();
   // 前に止まった読み取りがあれば続きから
-  if ((state.jobs || []).length) { for (let i = 0; i < 40 && !sample; i++) await sleep(250); runJobs(); }
+  if ((state.jobs || []).length && state.limitUntil > Date.now() && state.limitUntil < Date.now() + 26 * 3600000) { jobsStopped = dayText(state.limitUntil); renderJobBar(); }
+  else if ((state.jobs || []).length) { for (let i = 0; i < 40 && !sample; i++) await sleep(250); runJobs(); }
 })();
 render();
 </script>
