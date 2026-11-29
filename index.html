@@ -570,7 +570,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 16</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 17</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2480,7 +2480,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "16";
+const APP_VER = "17";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2783,7 +2783,7 @@ $("exForm").onclick = async () => {
     for (const ym of list) {
       const d = formRows(ym);
       const yy = +ym.slice(0, 4);
-      const c = drawTable(`家計簿　（令和${yy - 2018}年${+ym.slice(5)}月分／${yy}年）`, "氏名：＿＿＿＿＿＿＿＿＿＿＿＿＿＿", d.rows, d.kinds, [190, 120, 190, 120], [1, 3]);
+      const c = drawTable(`家計簿　（令和${yy - 2018}年${+ym.slice(5)}月分／${yy}年）`, "氏名：＿＿＿＿＿＿＿＿＿＿＿＿＿＿", d.rows, d.kinds, [190, 120, 190, 120], [1, 3], undefined, 12);
       pages.push({ jpg: await canvasJpeg(c), w: c.width / 2, h: c.height / 2, pw: c.width, ph: c.height, land: false });
       // 2枚目：日ごとの表（明細の裏付けとして）
       const mr = moneyRows([ym])[1];
@@ -2796,7 +2796,8 @@ $("exForm").onclick = async () => {
 };
 // --- PDF：表を絵にして、A4のPDFに貼る（日本語の文字もそのまま） ---
 // fit：何ページかに分けるとき、いちばん長い題名（全部のページを同じ大きさにそろえる）
-function drawTable(title, sub, rows, kinds, minW, rightCols, fit = title) {
+// gap：題名と2行目の間を広げる高さ（提出用の氏名を手で書きやすくするため）
+function drawTable(title, sub, rows, kinds, minW, rightCols, fit = title, gap = 0) {
   const S = 2, F = 13, PADX = 7, RH = 24, font = w => `${w} ${F}px "Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif`;
   const m = document.createElement("canvas").getContext("2d");
   const nc = Math.max(...rows.map(r => r.length));
@@ -2812,11 +2813,11 @@ function drawTable(title, sub, rows, kinds, minW, rightCols, fit = title) {
   while (subPx > 11 && wide(sub, "normal", subPx) > tableW) subPx--;
   const more = Math.max(0, wide(fit, "bold", titlePx) - tableW, wide(sub, "normal", subPx) - tableW);
   if (more) cw.forEach((x, i) => { cw[i] = x + more / nc; });
-  const W = tableW + more, TH = sub ? 56 : 36;
+  const W = tableW + more, TH = sub ? 56 + gap : 36;
   const c = document.createElement("canvas"); c.width = Math.ceil((W + 2) * S); c.height = (TH + rows.length * RH + 2) * S;
   const g = c.getContext("2d"); g.scale(S, S); g.fillStyle = "#fff"; g.fillRect(0, 0, W + 2, TH + rows.length * RH + 2);
   g.fillStyle = "#26302b"; g.font = head("bold", titlePx); g.textBaseline = "middle"; g.fillText(title, 1, 14);
-  if (sub) { g.font = head("normal", subPx); g.fillStyle = "#555"; g.fillText(sub, 1, 38); }
+  if (sub) { g.font = head("normal", subPx); g.fillStyle = "#555"; g.fillText(sub, 1, 38 + gap); }
   rows.forEach((r, ri) => {
     const y = TH + ri * RH; let x = 1;
     if (kinds[ri] !== "b") { g.fillStyle = "#e6f2ea"; g.fillRect(1, y, W, RH); }
