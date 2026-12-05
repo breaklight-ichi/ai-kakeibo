@@ -572,7 +572,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 21</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 22</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -1082,7 +1082,7 @@ async function readReceipt(blob, single, stopMulti, stopTurn, opt = {}) {
 - 消費税は商品として items に入れない。tax に {"amount":税額,"included":true/false} を入れる。外税（合計の上に「消費税」「外税」として足されている）は included:false、内税（「内消費税」「(内税対象 … 消費税 …)」など合計に含まれている）は included:true。複数の税率の税額は合計する。書かれていなければ {"amount":0,"included":true}。
 - total はレシートの合計（お支払い金額）。お預かり・お釣りは入れない。
 - top は、レシートの上（店名がある側）が画像のどちら側にあるか。文字がそのまま読める向きなら "up"、レシートの上が画像の右側なら "right"、逆さまで下側なら "down"、左側なら "left"。何枚かあるときは、いちばん多い向き。スクリーンショットは "up"。
-- payment は支払い方法（現金・クレジット・電子マネー・QRなど。不明なら空文字）。
+- payment は支払い方法。次の名前から選び、2つ以上使っていたら「・」でつなぐ（例: 現金・ポイント払い）: 現金、クレジットカード、デビットカード、電子マネー、QRコード決済、ポイント払い。ポイントを使った行（「○○ポイント利用」など）があれば、ポイント払いも入れる。貯まったポイントの表示だけなら入れない。不明なら空文字。
 - レシートではない、または読めない画像なら {"error":"理由"} だけを返す。一部のレシートだけ読めない場合は、読めたものだけを返す。
 次のJSONだけを返してください（count は読み取るレシートの枚数。必ず count、top の順に最初に書く。レシートが1枚でも receipts の配列にする）:
 {"count":1,"top":"up","receipts":[{"date":"2026-10-31","store":"○○スーパー","items":[{"raw":"ｷﾞｭｳﾆｭｳ","name":"牛乳","price":178,"disc":20,"cat":"${cats[0]}","guess":false}],"bill_discount":0,"bag":{"has":false,"price":0},"tax":{"amount":13,"included":true},"total":178,"payment":"現金"}]}`;
@@ -1102,7 +1102,7 @@ async function readReceipt(blob, single, stopMulti, stopTurn, opt = {}) {
     store: r.store || "",
     ...splitExtras(fixDiscounts(r), r),
     total: Math.round(Number(r.total) || 0),
-    pay: r.payment || (plus().pay ? "現金" : "") // 読み取れなかったときは現金（違うなら手で直す）
+    pay: (r.payment ? [...new Set(String(r.payment).split(/[・、,，\s]+/).filter(Boolean).map(s => /ポイント/.test(s) ? "ポイント払い" : s))].join("・") : "") || (plus().pay ? "現金" : "") // 読み取れなかったときは現金（違うなら手で直す）
   }));
 }
 
@@ -2619,7 +2619,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "21";
+const APP_VER = "22";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
