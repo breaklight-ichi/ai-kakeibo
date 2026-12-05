@@ -480,7 +480,7 @@ body.fsXL .navbar b{font-size:17px}
       <label class="chk"><input type="checkbox" id="plusPay"> <span><b>支払い方法を選んで入れる</b><br><span class="muted" style="font-size:12px">現金・カードなどを一覧から選べる（いくつでも選べる）</span></span></label>
       <label class="chk"><input type="checkbox" id="plusForm"> <span><b>提出用の家計表（PDF）</b><br><span class="muted" style="font-size:12px">手元の家計簿用紙と同じ欄で、収入・支出・繰越を1か月1枚の家計表にして印刷できる</span></span></label>
       <label class="chk"><input type="checkbox" id="plusNeed"> <span><b>来月の見通し</b><br><span class="muted" style="font-size:12px">「📊 グラフ」で、定期的に買う物・光熱費・ガソリン・固定費から、来月（今月の残り）に必要なお金と、節約しだいで残せるお金を出す</span></span></label>
-      <label class="chk"><input type="checkbox" id="plusNeedPro"> <span><b>来月の見通し：くわしい</b><br><span class="muted" style="font-size:12px">曜日・休み明け・期間の指定、休みの日、買ってある数と残り日数、予定外の消費、光熱費の支払日と幅、費目ごとの小計</span></span></label>
+      <label class="chk"><input type="checkbox" id="plusNeedPro"> <span><b>　└ くわしく表示する</b>（来月の見通しの中の切り替え・別料金ではありません）<br><span class="muted" style="font-size:12px">曜日・休み明け・期間の指定、休みの日、買ってある数と残り日数、予定外の消費、光熱費の支払日と幅、費目ごとの小計。オフなら、基本の表示だけになります</span></span></label>
       <label class="chk"><input type="checkbox" id="plusLoan"> <span><b>貸し借りを家計簿の表に載せる</b><br><span class="muted" style="font-size:12px">「🤝 貸し借り」の画面のチェックと同じです</span></span></label>
     </div>
     <div class="card">
@@ -580,7 +580,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 28</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 29</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2632,7 +2632,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "28";
+const APP_VER = "29";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
