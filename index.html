@@ -483,6 +483,12 @@ body.fsXL .navbar b{font-size:17px}
       <label class="chk"><input type="checkbox" id="plusLoan"> <span><b>貸し借りを家計簿の表に載せる</b><br><span class="muted" style="font-size:12px">「🤝 貸し借り」の画面のチェックと同じです</span></span></label>
     </div>
     <div class="card">
+      <h2>🏷 費目のふりわけ</h2>
+      <label class="f">ネット・電話・通信の費目</label>
+      <select class="t" id="netCat"></select>
+      <p class="muted" style="margin:6px 0 0;font-size:12px">ネット・電話・通信の請求（電気・ガス・水道は除く）を、読み取ったときに、選んだ費目に自動でそろえます。「そろえない」なら、AIの判断のままです。前に自分で直した費目があれば、そちらを優先します。</p>
+    </div>
+    <div class="card">
       <h2>📱 画面</h2>
       <label class="f">文字の大きさ</label>
       <select class="t" id="uiFont"><option value="">ふつう</option><option value="L">大きめ（表の数字も大きく）</option><option value="XL">特大（表の数字をもっと大きく）</option></select>
@@ -573,7 +579,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 26</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 27</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -1122,6 +1128,8 @@ function splitExtras(items, r) {
 
 // 値引きを商品にまとめる（値引きだけの行を残さない）
 const DISC_RE = /値引|割引|引き|%引|％引|クーポン|ディスカウント|discount/i;
+const NET_RE = /ネット(?!ワーク)|インターネット|ｲﾝﾀｰﾈｯﾄ|電話(?!帳)|通信(?!販売)|携帯(?:電話|料金|代|通信)|スマホ(?:料金|代)|モバイル(?!バッテリ|ﾊﾞｯﾃﾘ)|回線|プロバイダ|Wi-?Fi|ワイファイ|ビッグローブ|BIGLOBE|ドコモ|ソフトバンク|ｿﾌﾄﾊﾞﾝｸ|ahamo/i;
+const NET_NOT = /電気|電力|でんき|ガス|水道|下水|ガソリン/;
 function fixDiscounts(r) {
   const out = [];
   for (const it of (Array.isArray(r.items) ? r.items : [])) {
@@ -1135,6 +1143,8 @@ function fixDiscounts(r) {
     const o = { name, price, cat: fixCat(it.cat), ...(disc ? { disc } : {}), ...(raw && raw !== name ? { raw } : {}), ...(it.guess && fixCat(it.cat) !== UNSET ? { guess: true } : {}) };
     const hit = state.dict && state.dict[normName(raw || name)];
     if (hit && (catNames().includes(hit.cat))) { o.name = hit.name || o.name; o.cat = hit.cat; delete o.guess; o.known = true; }
+    // 設定で選んだ費目に、電気・ガス・水道以外の「ネット・電話・通信」をそろえる（前に自分で直した分があれば、そちらを優先）
+    else if (state.netCat && catNames().includes(state.netCat) && NET_RE.test(`${name} ${raw} ${r.store || ""}`) && !NET_NOT.test(`${name} ${raw}`)) { o.cat = state.netCat; delete o.guess; }
     out.push(o);
   }
   // 全体への値引きは、金額の割合で各商品に分ける
@@ -1320,6 +1330,7 @@ function applyLayout() {
   document.body.classList.toggle("fsL", ui().font === "L"); document.body.classList.toggle("fsXL", ui().font === "XL");
   if ($("uiFont")) $("uiFont").value = ui().font || "";
   if ($("plusBatch")) { $("plusBatch").checked = !!plus().batch; $("plusPay").checked = !!plus().pay; $("plusForm").checked = !!plus().form; $("plusNeed").checked = !!plus().need; $("plusLoan").checked = !!state.loanInTable; }
+  if ($("netCat")) { $("netCat").innerHTML = `<option value="">そろえない（AIの判断のまま）</option>` + catNames().map(c => `<option${c === state.netCat ? " selected" : ""}>${esc(c)}</option>`).join(""); }
 }
 const TOP_PRESET = { s: .36, m: .46, l: .58 };
 // 境界線の位置：起動したときはボタンが全部見える位置、ボタン・スイッチ・戻る/進むを押すと中間に戻る
@@ -2620,11 +2631,12 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "26";
+const APP_VER = "27";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
 $("plusNeed").onchange = e => { plus().need = e.target.checked; save(); };
+$("netCat").onchange = e => { state.netCat = e.target.value; save(); };
 $("plusLoan").onchange = e => { state.loanInTable = e.target.checked; save(); render(); };
 $("uiFont").onchange = e => { ui().font = e.target.value; save(); render(); };
 $("uiVert").onchange = e => { ui().vert = !!e.target.value; save(); render(); toast(ui().vert ? "表を縦表示にしました" : "表を横表示にしました"); };
