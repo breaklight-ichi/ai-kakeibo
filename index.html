@@ -572,7 +572,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 19</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 20</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -838,6 +838,10 @@ const USE = {
   text() { const d = this.load(); return "この端末の今日の回数 " + GEM.MODELS.fast.map(m => `${m.replace("gemini-", "")}:${d.n[m] || 0}${d.no[m] ? `(断られた${d.no[m]})` : ""}`).join("、"); }
 };
 GEM.cool = { ...USE.load().spent }; // 1日の上限に達したAIは、開き直してもあと回しにする
+// アプリが裏に回った回数（裏にいる間は、スマホが通信や時計を止めることがあるので、記録に残す）
+let HIDDEN = 0; document.addEventListener("visibilitychange", () => { if (document.hidden) HIDDEN++; });
+const clock = t => { const d = new Date(t); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, "0")).join(":"); };
+const LITE_HEDGE_MS = 30000; // 軽いAIの返事が始まらないとき、軽いAIにもう1回聞くまで
 const HEDGE_MS = 45000, FIRST_MS = 90000, IDLE_MS = 60000; // 次のAIにも聞くまで／最初の返事を待つ時間／返事が途中で止まったとみなす時間
 async function geminiOnce(m, key, body, onText, stop, ctl, onFirst, use) {
   let gotFirst = false, stopped = false, late = false, guard = 0;
@@ -881,16 +885,18 @@ async function geminiCall(body, onText, stop, tier, info, use = "other") {
   const key = GEM.get(); if (!key) throw { code: "no_key" };
   // 正確なAIの残りが少ないときは、場所調べのために残す
   if (tier === "default" && use !== "locate" && USE.low()) tier = undefined;
-  // 「速さ優先」の読み取りでは、正確なAIの回数を節約する
+  // 「速さ優先」の読み取りでは、正確なAIを使わない（軽いAIの1日の回数がないときなどを除く）
   const saving = tier !== "default" && GEM.models() === GEM.MODELS.fast;
+  const soft = r => ["busy", "slow", "offline"].includes(r.fail) || (r.fail === "rate_limited" && !(r.lim && ["day", "none"].includes(r.lim.kind))); // 待てば直りそうな失敗
   const trail = []; GEM.trail = trail; if (info) info.trail = trail;
   // 混んでいた・返事がなかったAIは、1分間あと回しにする（毎回同じAIで待たされないように）
   const now = Date.now(), usable = (tier === "default" ? GEM.MODELS.accurate : GEM.models()).filter((x, i, l) => !GEM.dead[x] || l.every(y => GEM.dead[y]));
   let list = [...usable.filter(x => !(GEM.cool[x] > now)), ...usable.filter(x => GEM.cool[x] > now)];
-  if (saving && usable.includes(GEM.LITE) && !USE.isSpent(GEM.LITE)) list = [GEM.LITE, ...list.filter(x => x !== GEM.LITE)]; // 少し混んだだけなら、軽いAIから聞く
+  // 軽いAIには2回まで聞く（2回目は、1回目の返事が遅いときに同時に聞く）。軽いAIの回数は多いので、正確なAIの回数を残せる
+  if (saving && usable.includes(GEM.LITE) && !USE.isSpent(GEM.LITE)) list = [GEM.LITE, GEM.LITE, ...list.filter(x => x !== GEM.LITE)];
   const RANK = ["busy", "slow", "rate_limited", "offline", "refused", "model"]; // いくつか失敗したときに伝える理由の順
   return new Promise((ok, ng) => {
-    const ctls = new Set(), fails = []; let next = 0, live = 0, done = false, first = false, leader = "", timer = 0, again = false;
+    const ctls = new Set(), fails = []; let next = 0, live = 0, done = false, first = false, leader = "", timer = 0;
     const fail = () => { const code = RANK.find(c => fails.some(f => f.fail === c)) || "busy"; finish(ng, { code, ...(code === "rate_limited" ? limitSum(fails) : {}) }); };
     const finish = (f, v) => { if (done) return; done = true; clearTimeout(timer); ctls.forEach(c => c.abort()); f(v); };
     const note = t => { if (typeof aiNote === "function") aiNote(t); };
@@ -902,24 +908,29 @@ async function geminiCall(body, onText, stop, tier, info, use = "other") {
         if (done) return; live--;
         if (r.text !== undefined) { if (info) info.model = m; finish(ok, r.text); return; }
         if (r.fatal) { finish(ng, { code: r.fatal }); return; }
-        if (saving && m === GEM.LITE) {
-          if (r.fail === "busy" && !again) { // 混んでいるときは、正確なAIへ進む前に、軽いAIへもう一度だけ聞く
-            again = true; list.splice(next, 0, m); note("軽いAIが混んでいるので、3秒待ってもう一度聞きます"); setTimeout(start, 3000); return;
-          }
-          // すぐ直りそうな失敗なら、残り少ない正確なAIは使わない（軽いAIの1日の回数がないときは使う）
-          if ((["busy", "slow"].includes(r.fail) || (r.fail === "rate_limited" && r.lim && r.lim.kind === "minute")) && USE.low()) { fails.push(r); fail(); return; }
-        }
         fails.push(r);
+        if (saving && m === GEM.LITE) {
+          if (soft(r)) {
+            if (list[next] === GEM.LITE) { // まだ2回目を聞いていない
+              if (r.fail === "busy") { note("軽いAIが混んでいるので、3秒待ってもう一度聞きます"); setTimeout(start, 3000); } else start();
+              return;
+            }
+            // 軽いAIが2回ともだめなら、正確なAIには進まずに知らせる（少し待ってやり直すほうがよい）
+            if (live) return; fail(); return;
+          }
+          while (list[next] === GEM.LITE) next++; // 軽いAIの1日の回数がない・使えないときは、正確なAIへ進む
+        }
         // 返事を書き始めていたAIが失敗したら、ほかのAIが遅いときに、また次のAIへ聞けるようにする
         if (leader === m) { leader = ""; first = false; }
         if (!live || !first) { if (next < list.length) { note(r.fail === "rate_limited" ? "このAIは上限に達したので、別のAIに聞いています" : "AIが混んでいるので、別のAIに聞いています"); start(); } else if (!live) fail(); }
       });
-      // 返事が遅いときは次のAIにも聞く。ただし、軽いAIが遅いだけでは、正確なAIの回数を使わない
-      if (next < list.length && !(saving && m === GEM.LITE)) timer = setTimeout(() => { if (!done && !first) { note("返事が遅いので、別のAIにも聞いています"); start(); } }, HEDGE_MS);
+      // 返事が遅いときは、次にも聞く。軽いAIが遅いときは軽いAIにもう1回だけ聞き、正確なAIには進まない
+      const twin = saving && m === GEM.LITE;
+      if (twin ? list[next] === GEM.LITE : next < list.length) timer = setTimeout(() => { if (!done && !first) { note(twin ? "返事が遅いので、軽いAIにもう1回聞いています" : "返事が遅いので、別のAIにも聞いています"); start(); } }, twin ? LITE_HEDGE_MS : HEDGE_MS);
     };
     const run = async m => {
       const ctl = new AbortController(); ctls.add(ctl);
-      const t0 = Date.now(), log = x => trail.push(`${m.replace("gemini-", "")}:${x} ${Math.round((Date.now() - t0) / 1000)}秒`);
+      const t0 = Date.now(), h0 = HIDDEN, log = x => trail.push(`${m.replace("gemini-", "")}:${x} ${Math.round((Date.now() - t0) / 1000)}秒@${clock(t0)}${HIDDEN !== h0 ? "・裏" : ""}`);
       const cool = until => { GEM.cool[m] = until || Date.now() + 60000; };
       const onFirst = () => { first = true; if (!leader) leader = m; };
       const say = onText ? t => { if (!done && leader === m) onText(t); } : null;
@@ -929,7 +940,7 @@ async function geminiCall(body, onText, stop, tier, info, use = "other") {
         if (r.status === 400 && body.generationConfig && body.generationConfig.thinkingConfig && !/API_KEY_INVALID|API key not valid/i.test(r.errText || "")) {
           const b2 = JSON.parse(JSON.stringify(body)); delete b2.generationConfig.thinkingConfig; r = await go(b2);
         }
-        if (r.text) { USE.ok(m); return { text: r.text }; }
+        if (r.text) { USE.ok(m); if (Date.now() - t0 > 20000 || HIDDEN !== h0) log("ok"); return { text: r.text }; } // 時間がかかったときだけ残す
         const t = r.errText || "", msg = (t.match(/"message":\s*"([^"]{0,80})/) || [])[1] || "", lim = r.status === 429 ? limitInfo(t) : null;
         if (!(r.err && r.err.code === "cancelled")) log(`${r.status || (r.err && r.err.code)}${lim ? limitTag(lim) : ""}${msg ? " " + msg : ""}`);
         if (r.err) { if (r.err.code === "slow") cool(); return { fail: r.err.code }; }
@@ -1743,7 +1754,7 @@ const blankDraft = (thumb, full) => ({ id: null, busy: true, thumb, full, date: 
 // 混雑や電波で失敗したとき（写真のせいではない）
 const isBusy = e => !!e && ["busy", "slow", "rate_limited", "offline"].includes(e.code);
 // 記録用：うまくいかなかったAIと時間（メッセージの文は入れない）
-const trailText = info => info && info.trail && info.trail.length ? `（${info.trail.map(t => t.replace(/^(\S+).*?(\d+秒)$/, "$1 $2")).join("、")}）` : "";
+const trailText = info => info && info.trail && info.trail.length ? `（${info.trail.map(t => t.replace(/^(\S+).*?(\d+秒)(@[\d:]+(?:・裏)?)?$/, "$1 $2$3")).join("、")}）` : "";
 const failDraft = (d, e, extra) => {
   if (e && e.code === "rate_limited" && ["day", "none"].includes(e.limit)) extra = "\n写真は撮り直さなくて大丈夫です。AIがまた使えるようになったら、同じ写真をもう一度読み込んでください（この画面を開いたままなら、「🔄」か「✂」も使えます）。";
   else if (isBusy(e)) extra = "\n写真は撮り直さなくて大丈夫です。少し待ってから、画像の上に出ている「🔄 この向きで読み直す」か「✂ 切り分けて読み直す」を押してください。"; d.busy = false; d.err = ((e && e.message && e.code === "refused") ? "読み取れませんでした：" + e.message : errMsg(e)) + (extra || ""); d.items = [{ name: "", price: 0, cat: UNSET }]; return d; };
@@ -1756,7 +1767,7 @@ async function analyzeImage(im, mode, status, memo = {}) {
   const say = (f, t) => status && status({ f, t });
   const timed = async (name, fn) => { const t0 = Date.now(); try { return await fn(); } finally { (memo.log = memo.log || []).push({ name, sec: (Date.now() - t0) / 1000 }); } };
   im = memo.im || im;
-  const dbg = memo.dbg = memo.dbg || [`写真${im.naturalWidth}x${im.naturalHeight} ${mode}${memo.force ? ` ✂${memo.force}枚` : ""}`];
+  const dbg = memo.dbg = memo.dbg || [`写真${im.naturalWidth}x${im.naturalHeight} ${mode}${memo.force ? ` ✂${memo.force}枚` : ""} 開始${new Date().toTimeString().slice(0, 8)}`];
   // 横向き・逆さの写真は、回してから読み直す。回す向きを間違えたときのために、2回まで直す
   const upright = async (first, read, turned) => {
     let cur = first;
@@ -2037,7 +2048,7 @@ function renderJobBar() {
       <div class="bar" style="grid-template-columns:1fr;margin:6px 0"><span class="t${jobsRunning && !jobsStopped ? " moving" : ""}"><i style="width:${total ? Math.min(100, (done + (jobsRunning ? jobFrac : 0)) / total * 100) : 0}%"></i></span></div>
       ${jobsRunning && !jobsStopped && jobSub ? `<p style="margin:0 0 4px;font-size:13px"><b>${Math.min(done + 1, total)}枚目の写真：${esc(jobSub)}</b>　<span class="muted" id="jobSec">${secText((Date.now() - jobT0) / 1000)}経過</span><br><span class="muted" id="jobNote"></span></p>` : ""}
       ${jobsStopped ? `<p class="err" style="margin:0">${esc(jobsStopped)}</p><div class="row" style="margin-top:6px"><button class="btn sm main" id="jobResume">続きから読む</button><button class="btn sm warn" id="jobClear">残りをやめる</button></div>${jobDbg ? `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">🔎 読み取りの記録（うまくいかないとき用）</summary><p class="muted" style="margin:4px 0;font-size:12px">使ったAIの名前、制限の種類や上限の数、場所の数字などです。レシートの画像・店名・金額・鍵は入りません。</p><textarea class="t" id="jobDbgT" rows="4" readonly style="width:100%;font-size:12px">${esc(jobDbg)}</textarea><button class="btn sm" id="jobDbgCopy">記録をコピー</button></details>` : ""}`
-        : `<p class="muted" style="margin:0;font-size:12px">この間、ほかの画面を使えます。アプリを閉じると止まりますが、次に開いたときに続きから読みます。</p>`}`;
+        : `<p class="muted" style="margin:0;font-size:12px">この間、このアプリのほかの画面を使えます。ほかのアプリに切り替えると、止まったり遅くなったりすることがあります。アプリを閉じると止まりますが、次に開いたときに続きから読みます。</p>`}`;
   }
   if (pend) h += `<div class="row" style="justify-content:space-between;${jobs ? "margin-top:10px;border-top:1px dashed var(--line);padding-top:10px" : ""}"><span><b>✓ 読み取り済み ${pend}件</b><br><span class="muted" style="font-size:12px">まだ家計簿には入っていません</span>${!jobs && jobStat ? `<br><span class="muted" style="font-size:12px">⏱ ${esc(jobStat)}</span>` : ""}</span><button class="btn sm main" id="pendGo">確認して書き込む</button></div>`;
   bar.innerHTML = h;
@@ -2608,7 +2619,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "19";
+const APP_VER = "20";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
