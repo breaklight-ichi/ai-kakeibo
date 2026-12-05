@@ -450,7 +450,7 @@ body.fsXL .navbar b{font-size:17px}
         <a class="btn sm main" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">Google AI Studio を開く ↗</a>
       </details>
       <label class="f">鍵を貼り付ける</label>
-      <div class="row"><input class="t" id="keyInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ここに貼り付け" style="flex:1"><button class="btn sm" id="keyEye" type="button">表示</button></div>
+      <div class="row"><input class="t" id="keyInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ここに貼り付け" style="flex:1;-webkit-text-security:disc"><button class="btn sm" id="keyEye" type="button">表示</button></div>
       <div class="row" style="margin-top:8px"><button class="btn main" id="keySave">保存して試す</button><button class="btn sm warn hidden" id="keyDel">この端末から鍵を消す</button></div>
       <p class="muted" id="keyMsg" style="margin:6px 0 0"></p>
       <label class="f">AIの選び方</label>
@@ -572,7 +572,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 22</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 23</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2559,7 +2559,7 @@ function openKeySettings() { goPage("tpl"); setTimeout(() => { $("keyCard").scro
   $("nkPhoto").onclick = () => { off(); closePanel(); inp.dataset.go = 1; inp.click(); };
   $("nkNo").onclick = () => closePanel();
 }); });
-$("keyEye").onclick = () => { const i = $("keyInput"), on = i.type === "password"; i.type = on ? "text" : "password"; $("keyEye").textContent = on ? "かくす" : "表示"; };
+$("keyEye").onclick = () => { const i = $("keyInput"), on = i.style.webkitTextSecurity !== "none"; i.style.webkitTextSecurity = on ? "none" : "disc"; $("keyEye").textContent = on ? "かくす" : "表示"; };
 $("keySave").onclick = async () => {
   const k = $("keyInput").value.trim().replace(/\s+/g, "");
   if (!k) { $("keyMsg").textContent = "鍵を貼り付けてください。"; return; }
@@ -2619,7 +2619,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "22";
+const APP_VER = "23";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
