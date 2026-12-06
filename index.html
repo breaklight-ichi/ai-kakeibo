@@ -580,7 +580,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 29</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 30</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2632,7 +2632,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "29";
+const APP_VER = "30";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -3230,7 +3230,7 @@ function renderNeed() {
   N.items.forEach(n => {
     const uses = needUses(n, P), pk = Number(n.pack) || 1, info = pro ? needStockInfo(n, P) : null, st = info ? info.at : 0, need = Math.max(0, uses - st), packs = need / pk, pr = needPrice(n), v = R10(packs * pr);
     const sur = Math.max(0, st - uses), surV = R10(sur / pk * pr); foodTot += v; surTot += surV;
-    const ro = info && info.out ? (info.out.far ? "・当分もちます" : `・あと${info.out.days}日分${info.out.last ? "（" + md(info.out.last) + "まで）" : ""}→ ${md(info.out.out)}ごろに切れそう`) : "";
+    const ro = info && info.out ? (info.out.far ? "・当分もちます" : `・あと${n.mode === "week" && Number(n.qty) > 0 ? "約" + fmtN(info.rem / Number(n.qty)) + "週間" : info.out.days + "日"}分${info.out.last ? "（" + md(info.out.last) + "まで）" : ""}→ ${md(info.out.out)}ごろに切れそう`) : "";
     const b = needBuys(n), un = esc(n.unit || "個"), bg = esc(n.bag || "袋"), cat = needCat(n); catTot[cat] = (catTot[cat] || 0) + v;
     const row = `<div class="nrow"><div class="nm"><b>${esc(n.label)}</b><small>${esc(needModeText(n))}・${needQtyLead(n)}${esc(n.qty)}${un}（1${bg}${pk}${un}入り）→ ${needCycle(n)}${info ? `<br>いまの残り：${fmtN(info.rem)}${un}${ro}${P.p === "next" ? `<br>${md(P.from)}の時点：${fmtN(info.at)}${un}` : ""}${sur > 0 ? `　<b style="color:var(--accent)">購入不要・${fmtN(sur)}${un}余る予定${pr ? `（+${yen(surV)}）` : ""}</b>` : ""}` : ""}${b.gap ? `<br>レシートでは平均${b.gap}日ごとに買っています` : ""}${pr ? "" : `<br><span style="color:var(--warn)">値段が分かりません（「直す」で入れてください）</span>`}</small></div>
       <div class="v">${info && need <= 0 ? "購入不要" : pr ? "約" + yen(v) : "−"}<small>約${Math.round(packs * 10) / 10}${bg}・1${bg}${yen(pr)}</small><button class="btn sm" data-nedit="${n.id}" style="margin-top:4px">直す</button>${pro ? `<button class="btn sm" data-nstock="${n.id}" style="display:block;margin:4px 0 0 auto">残りを記録</button>` : ""}</div></div>`;
