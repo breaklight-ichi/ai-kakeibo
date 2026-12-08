@@ -580,7 +580,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 31</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 32</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2632,7 +2632,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "31";
+const APP_VER = "32";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -3257,7 +3257,13 @@ function renderNeed() {
   h += sec("gas", "⛽ ガソリン代", gAmt, gh);
   // 4) 固定費
   const fx = needFixed(P), fxs = fx.reduce((a, f) => a + (Number(f.amount) || 0), 0);
-  h += sec("fix", "🔁 毎月の固定費", yen(fxs), `<div class="nrow"><div class="nm"><b>${fx.length ? fx.map(f => esc(f.name)).join("・") : "なし"}</b><small>「⚙ 設定」の「🔁 毎月の固定費」から（光熱費は上で数えます）</small></div><div class="v">${yen(fxs)}</div></div>`);
+  const allFx = (state.fixed || []).filter(f => !NEED_UTIL.some(u => u.re.test(f.name))); // 支払い済みの分も、名前は並べる（合計には入れない）
+  const paidSum = allFx.filter(f => !fx.includes(f)).reduce((a, f) => a + (Number(f.amount) || 0), 0);
+  const fxRows = allFx.map(f => {
+    const inc = fx.includes(f), done = (state.fixedDone || {})[f.id + "|" + P.ym];
+    return `<div class="nrow"><div class="nm"><b>${esc(f.name)}</b><small>毎月${Number(f.day) === 31 ? "月末" : esc(f.day) + "日"}${inc ? "" : done ? "・今月分は支払い済み（家計簿に書き込み済み）なので、合計に入れていません" : "・支払日を過ぎたので、合計に入れていません"}</small></div><div class="v"${inc ? "" : ' style="color:var(--sub);font-weight:400"'}>${inc ? "" : "✓ "}${yen(f.amount)}</div></div>`;
+  }).join("") || `<p class="muted" style="margin:4px 0">まだありません。</p>`;
+  h += sec("fix", "🔁 毎月の固定費", `${yen(fxs)}${paidSum > 0 ? `<small style="display:block;font-weight:400;color:var(--sub)">支払い済み ${yen(paidSum)}</small>` : ""}`, fxRows + `<p class="muted" style="margin:4px 0 8px;font-size:12px">「⚙ 設定」の「🔁 毎月の固定費」から追加できます（光熱費は上で数えます）。</p>`);
   const steady = foodTot + fxs, vary = utilTot + gasTot, tot = steady + vary;
   if (pro) h += `<div class="nrow" style="border:0;padding:4px 0"><div class="nm"><b>ほぼ毎月同じ</b><small>食費・日用品・固定費</small></div><div class="v">約${yen(R10(steady))}</div></div>
     <div class="nrow" style="border:0;padding:4px 0"><div class="nm"><b>月で変わる</b><small>光熱費・ガソリン代</small></div><div class="v">約${yen(R10(vary))}</div></div>`;
