@@ -580,7 +580,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 30</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 31</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2632,7 +2632,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "30";
+const APP_VER = "31";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -3069,7 +3069,7 @@ const NEED_UTIL = [
   { k: "ガス", re: /ガス(?!ト)|ｶﾞｽ/, ic: "🔥" },
   { k: "ガソリン", re: /ガソリン|レギュラー|ハイオク|軽油|給油/, ic: "⛽", daily: true }
 ];
-const NEED_MODE = { daily: "毎日", weekday: "平日だけ（月〜金）", weekend: "土日だけ", dow: "曜日を選ぶ（水・木・金だけ など）", run: "毎週、休み明けから○日間だけ", span: "決めた期間だけ（1回）", week: "1週間でまとめて" };
+const NEED_MODE = { daily: "毎日", weekday: "平日だけ（月〜金）", weekend: "土日だけ", dow: "曜日を選ぶ（水・木・金だけ など）", run: "毎週、休み明けから○日間だけ", span: "決めた期間だけ（1回）", week: "1週間でまとめて", cycle: "1袋が何日でなくなるか（えさ・お米など）" };
 const DOW = ["日", "月", "火", "水", "木", "金", "土"];
 // 休みの日：毎週の休み（初めは土日）と、日ごとに「休み／出勤」を入れかえた日（祝日・シフトなど）
 const needOff = () => { const N = needSt(); N.off = N.off || {}; if (!Array.isArray(N.off.dow)) N.off.dow = [0, 6]; if (!Array.isArray(N.off.flip)) N.off.flip = []; return N.off; };
@@ -3100,6 +3100,7 @@ function needSpanDays(n, P) { // 決めた期間のうち、見通しの期間�
   return c;
 }
 function needModeText(n) {
+  if (n.mode === "cycle") return `1${n.bag || "袋"}が約${needCycDays(n) ? fmtN(needCycDays(n)) : "？"}日でなくなる${Number(n.cycle) ? "" : "（レシートの買った間隔）"}`;
   const s = needDowSet(n);
   if (n.mode === "dow") return s.length ? `${[...s].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(w => DOW[w]).join("・")}だけ` : "曜日が未設定";
   if (isAuto(n)) return `休み明けから${Math.min(7, Math.max(1, Number(n.len) || 1))}日間`;
@@ -3144,8 +3145,9 @@ function needStockInfo(n, P) { // いまの残り（数えた日からの予定�
   return { rem, at, out: needRunout(n, rem) };
 }
 const recItems = () => state.entries.filter(e => !e.bank && !e.fixed && !e.loan && !e.walletAdj).flatMap(e => (e.items || []).map(it => ({ e, it })));
-function needUses(n, P) { const q = Number(n.qty) || 0; if (n.mode === "run" && (n.per === "run" || isAuto(n))) return q * needRunDays(n, P); const ds = needDowSet(n); if (ds) return q * ds.reduce((a, w) => a + (P.dc[w] || 0), 0); if (n.mode === "span") return q * needSpanDays(n, P); return n.mode === "daily" ? q * P.days : n.mode === "weekday" ? q * P.wd : n.mode === "weekend" ? q * P.we : q * P.days / 7; }
-const needWeek = n => { const q = Number(n.qty) || 0; if (n.mode === "run" && (n.per === "run" || isAuto(n))) { const rpw = isAuto(n) ? needRunsPerWeek() : 1; return q * (n.per === "run" ? rpw : Math.min(7, Math.max(1, Number(n.len) || 1)) * rpw); } const ds = needDowSet(n); if (ds) return q * ds.length; if (n.mode === "span") return q * Math.min(7, Number(n.span) || 0); return n.mode === "daily" ? q * 7 : n.mode === "weekday" ? q * 5 : n.mode === "weekend" ? q * 2 : q; };
+const needCycDays = n => Number(n.cycle) || needBuys(n).gap || 0; // 1袋がなくなる日数（入れていなければ、レシートで買った間隔）
+function needUses(n, P) { const q = Number(n.qty) || 0; if (n.mode === "cycle") { const c = needCycDays(n); return c ? P.days / c * (Number(n.pack) || 1) : 0; } if (n.mode === "run" && (n.per === "run" || isAuto(n))) return q * needRunDays(n, P); const ds = needDowSet(n); if (ds) return q * ds.reduce((a, w) => a + (P.dc[w] || 0), 0); if (n.mode === "span") return q * needSpanDays(n, P); return n.mode === "daily" ? q * P.days : n.mode === "weekday" ? q * P.wd : n.mode === "weekend" ? q * P.we : q * P.days / 7; }
+const needWeek = n => { const q = Number(n.qty) || 0; if (n.mode === "cycle") { const c = needCycDays(n); return c ? 7 / c * (Number(n.pack) || 1) : 0; } if (n.mode === "run" && (n.per === "run" || isAuto(n))) { const rpw = isAuto(n) ? needRunsPerWeek() : 1; return q * (n.per === "run" ? rpw : Math.min(7, Math.max(1, Number(n.len) || 1)) * rpw); } const ds = needDowSet(n); if (ds) return q * ds.length; if (n.mode === "span") return q * Math.min(7, Number(n.span) || 0); return n.mode === "daily" ? q * 7 : n.mode === "weekday" ? q * 5 : n.mode === "weekend" ? q * 2 : q; };
 function needBuys(n) {
   const names = new Set(n.names || []);
   const r = recItems().filter(x => names.has(x.it.name) && Number(x.it.price) > 0).sort((a, b) => a.e.date < b.e.date ? -1 : 1);
@@ -3158,6 +3160,7 @@ const needPrice = n => Number(n.price) || (needBuys(n).last ? Number(needBuys(n)
 function needCycle(n) {
   const w = needWeek(n), pk = Number(n.pack) || 1; if (!w) return "";
   const r = x => Math.round(x * 10) / 10;
+  if (n.mode === "cycle") return `1${n.bag || "袋"}を約${r(needCycDays(n))}日で使う`;
   if (n.mode === "span") return `この期間に約${r((Number(n.qty) || 0) * (Number(n.span) || 0) / pk)}${n.bag || "袋"}`;
   return w >= pk ? `1週間に約${r(w / pk)}${n.bag || "袋"}` : `約${r(pk / w)}週間に1${n.bag || "袋"}`;
 }
@@ -3232,7 +3235,7 @@ function renderNeed() {
     const sur = Math.max(0, st - uses), surV = R10(sur / pk * pr); foodTot += v; surTot += surV;
     const ro = info && info.out ? (info.out.far ? "・当分もちます" : `・あと${n.mode === "week" && Number(n.qty) > 0 ? "約" + fmtN(info.rem / Number(n.qty)) + "週間" : info.out.days + "日"}分${info.out.last ? "（" + md(info.out.last) + "まで）" : ""}→ ${md(info.out.out)}ごろに切れそう`) : "";
     const b = needBuys(n), un = esc(n.unit || "個"), bg = esc(n.bag || "袋"), cat = needCat(n); catTot[cat] = (catTot[cat] || 0) + v;
-    const row = `<div class="nrow"><div class="nm"><b>${esc(n.label)}</b><small>${esc(needModeText(n))}・${needQtyLead(n)}${esc(n.qty)}${un}（1${bg}${pk}${un}入り）→ ${needCycle(n)}${info ? `<br>いまの残り：${fmtN(info.rem)}${un}${ro}${P.p === "next" ? `<br>${md(P.from)}の時点：${fmtN(info.at)}${un}` : ""}${sur > 0 ? `　<b style="color:var(--accent)">購入不要・${fmtN(sur)}${un}余る予定${pr ? `（+${yen(surV)}）` : ""}</b>` : ""}` : ""}${b.gap ? `<br>レシートでは平均${b.gap}日ごとに買っています` : ""}${pr ? "" : `<br><span style="color:var(--warn)">値段が分かりません（「直す」で入れてください）</span>`}</small></div>
+    const row = `<div class="nrow"><div class="nm"><b>${esc(n.label)}</b><small>${n.mode === "cycle" ? esc(needModeText(n)) : `${esc(needModeText(n))}・${needQtyLead(n)}${esc(n.qty)}${un}（1${bg}${pk}${un}入り）→ ${needCycle(n)}`}${info ? `<br>いまの残り：${fmtN(info.rem)}${un}${ro}${P.p === "next" ? `<br>${md(P.from)}の時点：${fmtN(info.at)}${un}` : ""}${sur > 0 ? `　<b style="color:var(--accent)">購入不要・${fmtN(sur)}${un}余る予定${pr ? `（+${yen(surV)}）` : ""}</b>` : ""}` : ""}${b.gap ? `<br>レシートでは平均${b.gap}日ごとに買っています` : ""}${pr ? "" : `<br><span style="color:var(--warn)">値段が分かりません（「直す」で入れてください）</span>`}</small></div>
       <div class="v">${info && need <= 0 ? "購入不要" : pr ? "約" + yen(v) : "−"}<small>約${Math.round(packs * 10) / 10}${bg}・1${bg}${yen(pr)}</small><button class="btn sm" data-nedit="${n.id}" style="margin-top:4px">直す</button>${pro ? `<button class="btn sm" data-nstock="${n.id}" style="display:block;margin:4px 0 0 auto">残りを記録</button>` : ""}</div></div>`;
     (grp[cat] = grp[cat] || []).push(row);
   });
@@ -3336,10 +3339,10 @@ function needEdit(n) {
     <p class="muted" style="margin:6px 0 0;font-size:12px">今までのレシートの品目から選ぶと、値段と買った間隔が分かります（名前がちがっても同じ商品なら、いくつ選んでもOK）。</p>
     <div class="nfl" id="nfList"></div>
     <div class="grid2" style="margin-top:6px">
-      <div><label class="f">1<span id="nfBagL">${esc(d.bag)}</span>に何<span id="nfUnitL">${esc(d.unit)}</span>入り</label><input class="t" id="nfPack" inputmode="numeric" value="${esc(d.pack)}" placeholder="例：10"></div>
+      <div id="nfWPack"><label class="f">1<span id="nfBagL">${esc(d.bag)}</span>に何<span id="nfUnitL">${esc(d.unit)}</span>入り</label><input class="t" id="nfPack" inputmode="numeric" value="${esc(d.pack)}" placeholder="例：10"></div>
       <div><label class="f">数え方</label><div class="row" style="gap:4px;flex-wrap:nowrap"><select class="t" id="nfUnit">${["個", "枚", "本", "回分", "g"].map(x => `<option${x === d.unit ? " selected" : ""}>${x}</option>`).join("")}</select><select class="t" id="nfBag">${["袋", "箱", "パック", "本"].map(x => `<option${x === d.bag ? " selected" : ""}>${x}</option>`).join("")}</select></div></div>
       <div><label class="f">使う日</label><select class="t" id="nfMode">${Object.entries(NEED_MODE).filter(([k]) => pro || !["dow", "run", "span"].includes(k) || k === d.mode).map(([k, v]) => `<option value="${k}"${k === d.mode ? " selected" : ""}>${v}</option>`).join("")}</select></div>
-      <div><label class="f" id="nfQtyL"></label><input class="t" id="nfQty" inputmode="decimal" value="${esc(d.qty)}"></div>
+      <div id="nfWQty"><label class="f" id="nfQtyL"></label><input class="t" id="nfQty" inputmode="decimal" value="${esc(d.qty)}"></div>
       <div><label class="f">1<span id="nfBagL2">${esc(d.bag)}</span>の値段（円）</label><input class="t" id="nfPrice" inputmode="numeric" value="${esc(d.price)}"></div>
       ${pro ? `<div><label class="f">いま残っている数（<span id="nfUnitL3">${esc(d.unit)}</span>）</label><input class="t" id="nfStock" inputmode="decimal" value="${esc(d.stock || "")}" placeholder="なければ空"></div>
       <div><label class="f">数えた日</label><input class="t" id="nfStockD" type="date" value="${esc(d.stockDate || todayStr())}"></div>` : ""}
@@ -3361,20 +3364,23 @@ function needEdit(n) {
     if (d.mode === "dow") ex.innerHTML = `<label class="f">使う曜日（いくつでも）</label><div class="paychips">${[1, 2, 3, 4, 5, 6, 0].map(w => `<button type="button" data-dw="${w}" class="${(d.dow || []).map(Number).includes(w) ? "on" : ""}">${DOW[w]}</button>`).join("")}</div>`;
     else if (d.mode === "run") ex.innerHTML = `<div class="grid2"><div><label class="f">数え始める日</label><select class="t" id="nfRunS"><option value="auto"${isAuto(d) ? " selected" : ""}>休み明けの日（休みの日の設定から）</option>${[1, 2, 3, 4, 5, 6, 0].map(w => `<option value="${w}"${!isAuto(d) && w === Number(d.start) ? " selected" : ""}>毎週${DOW[w]}曜</option>`).join("")}</select></div><div><label class="f">何日間使う</label><select class="t" id="nfRunL">${[1, 2, 3, 4, 5, 6, 7].map(x => `<option value="${x}"${x === Number(d.len) ? " selected" : ""}>${x}日間</option>`).join("")}</select></div><div><label class="f">使う数の数え方</label><select class="t" id="nfRunP"><option value="day"${d.per !== "run" ? " selected" : ""}>1日あたり</option><option value="run"${d.per === "run" ? " selected" : ""}>1回あたり（その日数まとめて）</option></select></div></div><p class="muted" style="margin:4px 0 0;font-size:12px">「休み明けの日」は、一覧の「📅 休みの日を決める」で決めた休みの次の日です（祝日やシフトの日も入れかえられます）。「1回あたり」にすると、日数に関係なく、1回に使う数で数えます。</p>`;
     else if (d.mode === "span") ex.innerHTML = `<div class="grid2"><div><label class="f">使い始める日</label><input class="t" id="nfSpF" type="date" value="${esc(d.from)}"></div><div><label class="f">何日間使う</label><input class="t" id="nfSpL" inputmode="numeric" value="${esc(d.span)}"></div></div><p class="muted" style="margin:4px 0 0;font-size:12px">この期間だけ使います（くり返しません）。</p>`;
+    else if (d.mode === "cycle") ex.innerHTML = `<label class="f">1<span>${esc(d.bag)}</span>が何日でなくなる（日）</label><input class="t" id="nfCyc" inputmode="decimal" value="${esc(d.cycle || "")}" placeholder="空なら、レシートで買った間隔を使います"><p class="muted" style="margin:4px 0 0;font-size:12px">使う量が決まっていないもの（猫のえさをカップですくう、お米など）に使います。「先月と同じ袋数で足りる」なら、先月の袋数で30日を割った日数（2袋→15日）を入れます。</p>`;
     else ex.innerHTML = "";
     ex.querySelectorAll("[data-dw]").forEach(b => b.onclick = () => { b.classList.toggle("on"); prev(); });
-    ["nfRunS", "nfRunL", "nfRunP", "nfSpF", "nfSpL"].forEach(id => { if ($(id)) $(id).oninput = $(id).onchange = prev; });
+    ["nfRunS", "nfRunL", "nfRunP", "nfSpF", "nfSpL", "nfCyc"].forEach(id => { if ($(id)) $(id).oninput = $(id).onchange = prev; });
   };
-  const read = () => Object.assign(d, { label: $("nfName").value.trim(), names: [...sel], pack: Number(($("nfPack").value || "").replace(/[^\d.]/g, "")) || "", unit: $("nfUnit").value, bag: $("nfBag").value, mode: $("nfMode").value, cat: $("nfCat").value, qty: Number(($("nfQty").value || "").replace(/[^\d.]/g, "")) || 0, price: Number(($("nfPrice").value || "").replace(/[^\d]/g, "")) || "" }, $("nfStock") ? { stock: Number(($("nfStock").value || "").replace(/[^\d.]/g, "")) || 0, stockDate: $("nfStockD").value || todayStr() } : {}, document.querySelector("#nfExtra [data-dw]") ? { dow: [...document.querySelectorAll("#nfExtra [data-dw].on")].map(b => +b.dataset.dw) } : {}, $("nfRunS") ? { start: $("nfRunS").value === "auto" ? "auto" : +$("nfRunS").value, len: +$("nfRunL").value, per: $("nfRunP").value } : {}, $("nfSpF") ? { from: $("nfSpF").value, span: Number(($("nfSpL").value || "").replace(/[^\d]/g, "")) || "" } : {});
+  const read0 = () => Object.assign(d, { label: $("nfName").value.trim(), names: [...sel], pack: Number(($("nfPack").value || "").replace(/[^\d.]/g, "")) || "", unit: $("nfUnit").value, bag: $("nfBag").value, mode: $("nfMode").value, cat: $("nfCat").value, qty: Number(($("nfQty").value || "").replace(/[^\d.]/g, "")) || 0, price: Number(($("nfPrice").value || "").replace(/[^\d]/g, "")) || "" }, $("nfStock") ? { stock: Number(($("nfStock").value || "").replace(/[^\d.]/g, "")) || 0, stockDate: $("nfStockD").value || todayStr() } : {}, document.querySelector("#nfExtra [data-dw]") ? { dow: [...document.querySelectorAll("#nfExtra [data-dw].on")].map(b => +b.dataset.dw) } : {}, $("nfRunS") ? { start: $("nfRunS").value === "auto" ? "auto" : +$("nfRunS").value, len: +$("nfRunL").value, per: $("nfRunP").value } : {}, $("nfSpF") ? { from: $("nfSpF").value, span: Number(($("nfSpL").value || "").replace(/[^\d]/g, "")) || "" } : {}, $("nfCyc") ? { cycle: Number(($("nfCyc").value || "").replace(/[^\d.]/g, "")) || "" } : {});
+  const read = () => { read0(); if (d.mode === "cycle") { d.pack = 1; d.qty = 1; d.unit = d.bag; } return d; };
   const prev = () => {
     read();
+    $("nfWPack").style.display = $("nfWQty").style.display = d.mode === "cycle" ? "none" : "";
     $("nfQtyL").textContent = `${needQtyLead(d)}使う数（${d.unit}）`;
     $("nfBagL").textContent = $("nfBagL2").textContent = d.bag; $("nfUnitL").textContent = d.unit; if ($("nfUnitL3")) $("nfUnitL3").textContent = d.unit;
     const b = needBuys(d), lp = b.last ? Number(b.last.it.price) : 0;
     $("nfPrice").placeholder = lp ? `${lp}（前回の値段）` : "例：298";
     if (!d.pack || !d.qty) { $("nfPrev").textContent = "入り数と使う数を入れると、どのくらいで1" + d.bag + "なくなるか出ます。"; return; }
     const P = needPeriod("next"), packs = needUses(d, P) / d.pack, pr = d.price || lp;
-    $("nfPrev").innerHTML = `${d.mode === "span" ? "" : `1週間で${Math.round(needWeek(d) * 10) / 10}${esc(d.unit)}使う → `}<b>${needCycle(d)}</b>。${+P.ym.slice(5)}月は約${Math.round(packs * 10) / 10}${esc(d.bag)}${pr ? `・<b>約${yen(Math.round(packs * pr / 10) * 10)}</b>` : ""}${b.gap ? `<br>レシートでは平均${b.gap}日ごとに買っています` : ""}`;
+    $("nfPrev").innerHTML = `${d.mode === "span" || d.mode === "cycle" ? "" : `1週間で${Math.round(needWeek(d) * 10) / 10}${esc(d.unit)}使う → `}<b>${needCycle(d)}</b>。${+P.ym.slice(5)}月は約${Math.round(packs * 10) / 10}${esc(d.bag)}${pr ? `・<b>約${yen(Math.round(packs * pr / 10) * 10)}</b>` : ""}${b.gap ? `<br>レシートでは平均${b.gap}日ごとに買っています` : ""}`;
   };
   $("nfName").oninput = () => { list(); prev(); };
   ["nfPack", "nfQty", "nfPrice", "nfStock"].forEach(id => { if ($(id)) $(id).oninput = prev; });
@@ -3395,7 +3401,8 @@ function needEdit(n) {
     read();
     if (!d.label) d.label = d.names[0] || "";
     if (!d.label) { toast("商品名を入れてください"); return; }
-    if (!d.pack || !d.qty) { toast("入り数と使う数を入れてください"); return; }
+    if (d.mode === "cycle" && !needCycDays(d)) { toast("1" + d.bag + "が何日でなくなるかを入れてください"); return; }
+    if (d.mode !== "cycle" && (!d.pack || !d.qty)) { toast("入り数と使う数を入れてください"); return; }
     if (d.mode === "dow" && !(d.dow || []).length) { toast("使う曜日を1つ以上選んでください"); return; }
     if (d.mode === "span" && (!/^\d{4}-\d{2}-\d{2}$/.test(d.from || "") || !(Number(d.span) > 0))) { toast("使い始める日と日数を入れてください"); return; }
     const i = N.items.findIndex(x => x.id === d.id); if (i >= 0) N.items[i] = d; else N.items.push(d);
