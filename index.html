@@ -580,7 +580,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 32</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 33</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -1571,8 +1571,11 @@ function renderSheet(T, y, m) {
       h += `<tr><td>${esc(c.name)}</td>${`<td class="num">${c.budget !== undefined && ![UNSET, EXTRA, LOANCAT].includes(c.name) ? `<input class="bud" inputmode="numeric" data-bud="${esc(c.name)}" value="${c.budget ? c.budget.toLocaleString("ja-JP") : ""}" placeholder="予算">` : ""}</td>`}<td class="num${flashKey && flashKey.has("c|" + c.name) ? " flash" : ""}">${v.toLocaleString("ja-JP")}</td><td class="num" style="${r < 0 ? "color:var(--warn)" : ""}">${r === null ? "-" : r.toLocaleString("ja-JP")}</td></tr>`;
     }
     const B = cats.reduce((s, c) => s + (c.budget || 0), 0);
-    h += `</tbody><tfoot><tr><td>合計</td><td class="num">${B ? B.toLocaleString("ja-JP") : "-"}</td><td class="num">${T.sum.toLocaleString("ja-JP")}</td><td class="num">${B ? (B - T.sum).toLocaleString("ja-JP") : "-"}</td></tr></tfoot></table>`;
-    $("sheetHint").textContent = "予算のマスに数字を入れると、残りが自動で計算されます（予算は毎月同じ）。";
+    // 残りの合計は、列の足し算（予算を入れた費目だけ）。予算なしの支出は、表の下に分けて書く
+    const inB = cats.filter(c => c.budget).reduce((s, c) => s + (T.byCat[c.name] || 0), 0), left = B - inB, noB = T.sum - inB;
+    h += `</tbody><tfoot><tr><td>合計</td><td class="num">${B ? B.toLocaleString("ja-JP") : "-"}</td><td class="num">${T.sum.toLocaleString("ja-JP")}</td><td class="num" style="${B && left < 0 ? "color:var(--warn)" : ""}">${B ? left.toLocaleString("ja-JP") : "-"}</td></tr></tfoot></table>`;
+    const sg = v => (v < 0 ? "−" : "") + yen(Math.abs(v));
+    $("sheetHint").textContent = (B && noB ? `予算を入れていない費目の支出：${sg(noB)}（これも引くと、残りは ${sg(B - T.sum)}）　` : "") + "予算のマスに数字を入れると、残りが自動で計算されます（予算は毎月同じ）。";
   }
   $("sheet").innerHTML = h;
   applyColW(); addRowDrag();
@@ -2632,7 +2635,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "32";
+const APP_VER = "33";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -3209,6 +3212,57 @@ function needFixed(P) {
   const t = +todayStr().slice(8, 10);
   return (state.fixed || []).filter(f => !NEED_UTIL.some(u => u.re.test(f.name))).filter(f => P.p !== "rest" || (!(state.fixedDone || {})[f.id + "|" + P.ym] && (Number(f.day) || 1) >= t));
 }
+// 実際にあるお金：自分で数えた置き場所ごとの金額から、その後の支出を引く（家計簿には何も書き込まない）
+function cashCalc(ym) {
+  const c = needSt().cash; if (!c || !(c.rows || []).length) return null;
+  const total = c.rows.reduce((a, r) => a + (Number(r.amt) || 0), 0);
+  if (c.date.slice(0, 7) !== ym) return { c, total, old: true };
+  // 固定費は数えた日の分も引く（まだ払っていないのに家計簿に書き込まれていることがあるので、多く見せない側にする）
+  const spent = allE().filter(e => !e.walletAdj && e.date.slice(0, 7) === ym && (e.date > c.date || (e.date === c.date && (e.fixed || (e.created || 0) > c.time)))).reduce((a, e) => a + entrySum(e), 0);
+  return { c, total, spent, now: total - spent, incChanged: incOf(ym) !== c.inc };
+}
+function cashHtml(A, app) {
+  const btn = `<button class="btn sm${A && !A.old ? "" : " main"}" id="cashEdit">${A ? "数え直す" : "実際にあるお金を入れる"}</button>${A ? `<button class="btn sm" id="cashDel">使わない</button>` : ""}`;
+  const row = `<div class="row" style="justify-content:flex-end;margin-top:6px">${btn}</div>`;
+  if (!A) return `<div class="note" style="margin:10px 0 0">💼 <b>通帳・財布・封筒などに実際にあるお金</b>を入れると、そこから残せるお金を出します。記録もれがあっても、多く出すぎません。${row}</div>`;
+  if (A.old) return `<div class="note" style="margin:10px 0 0">💼 ${md(A.c.date)}に入れた「実際にあるお金」は、前の月のものなので使っていません。今の金額を数え直してください。${row}</div>`;
+  const diff = app - A.now;
+  return `<div class="note" style="margin:10px 0 0">💼 <b>実際にあるお金</b>（${md(A.c.date)}に数えた額）
+    ${A.c.rows.map(r => `<div style="display:flex;justify-content:space-between"><span>${esc(r.name || "名前なし")}</span><span>${yen(r.amt)}</span></div>`).join("")}
+    <div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:4px;padding-top:4px"><span>合計</span><b>${yen(A.total)}</b></div>
+    ${A.spent ? `<div style="display:flex;justify-content:space-between"><span>数えた後に記録した支出</span><span>−${yen(A.spent)}</span></div>` : ""}
+    ${diff ? `<p class="muted" style="margin:6px 0 0;font-size:12px">家計簿の計算（${app < 0 ? "−" : ""}${yen(Math.abs(app))}）より ${yen(Math.abs(diff))} ${diff > 0 ? "少ないです。記録していない支出があるかもしれません" : "多いです。記録していない収入があるかもしれません"}。</p>` : ""}
+    ${A.incChanged ? `<p class="err" style="margin:6px 0 0">数えた後に収入の欄が変わりました。「数え直す」で入れ直してください。</p>` : ""}${row}</div>`;
+}
+function cashEdit() {
+  const N = needSt(), ym = todayStr().slice(0, 7);
+  let rows = N.cash && (N.cash.rows || []).length ? N.cash.rows.map(r => ({ ...r })) : ["通帳（銀行）", "財布", "封筒・手元の現金", "電子マネー・デビット"].map(name => ({ name, amt: "" }));
+  openPanel(`<h2>💼 実際にあるお金</h2>
+    <p class="muted" style="margin-top:0">今の金額を、置き場所ごとに入れてください。名前は自由に変えられます。使わない欄は空のままで大丈夫です。家計簿の記録は変わりません。</p>
+    <div id="cashRows"></div>
+    <button class="btn sm" id="cashAdd">＋ 置き場所を増やす</button>
+    <div class="res" style="margin-top:8px"><span>合計</span><span class="big" id="cashSum"></span></div>
+    <p class="muted" style="margin:6px 0 0;font-size:12px">貯金として取っておくお金は、入れないでください。支払日を過ぎたのにまだ払っていない固定費があるときは、その分を引いて入れてください。</p>
+    <div class="row" style="justify-content:space-between;margin-top:12px"><button class="btn" id="cashNo">やめる</button><button class="btn main" id="cashOk">保存</button></div>`);
+  const num = v => Math.round(Number(String(v).replace(/[０-９]/g, d => "０１２３４５６７８９".indexOf(d)).replace(/[^\d]/g, "")) || 0);
+  const sum = () => $("cashSum").textContent = yen(rows.reduce((a, r) => a + num(r.amt), 0));
+  const draw = () => {
+    $("cashRows").innerHTML = rows.map((r, i) => `<div style="display:flex;gap:6px;margin-bottom:6px"><input class="t" data-cn="${i}" value="${esc(r.name)}" placeholder="置き場所の名前" style="flex:1.3;min-width:0"><input class="t" data-ca="${i}" inputmode="numeric" value="${r.amt === "" ? "" : Number(r.amt).toLocaleString("ja-JP")}" placeholder="円" style="flex:1;min-width:0;text-align:right"><button class="btn sm" data-cx="${i}" aria-label="この欄を消す">✕</button></div>`).join("");
+    $("cashRows").querySelectorAll("[data-cn]").forEach(el => el.oninput = () => rows[el.dataset.cn].name = el.value);
+    $("cashRows").querySelectorAll("[data-ca]").forEach(el => el.oninput = () => { rows[el.dataset.ca].amt = el.value; sum(); });
+    $("cashRows").querySelectorAll("[data-cx]").forEach(el => el.onclick = () => { rows.splice(Number(el.dataset.cx), 1); draw(); });
+    sum();
+  };
+  draw();
+  $("cashAdd").onclick = () => { rows.push({ name: "", amt: "" }); draw(); };
+  $("cashNo").onclick = () => closePanel();
+  $("cashOk").onclick = () => {
+    const used = rows.filter(r => String(r.amt).trim() !== "").map(r => ({ name: String(r.name).trim(), amt: num(r.amt) }));
+    if (!used.length) { toast("金額を入れてください"); return; }
+    N.cash = { rows: used, date: todayStr(), time: Date.now(), inc: incOf(ym) };
+    save(); closePanel(); renderNeed(); toast("実際にあるお金を保存しました");
+  };
+}
 function renderNeed() {
   const body = $("needBody"); if (!body) return;
   const p = ui().needP || "next";
@@ -3270,21 +3324,26 @@ function renderNeed() {
   h += `<div class="ntot"><span>合計（目安）</span><span>約${yen(R10(tot))}</span></div>`;
   // 残せるお金
   const c = carryOf(P.thisYm), sv = saveOf(P.thisYm);
-  const base = p === "rest" ? c.v + incOf(P.thisYm) - sv - spendOf(P.thisYm) : incOf(P.thisYm);
+  const app = p === "rest" ? c.v + incOf(P.thisYm) - sv - spendOf(P.thisYm) : incOf(P.thisYm);
+  const A = p === "rest" ? cashCalc(P.thisYm) : null, real = !!A && !A.old;
+  const base = real ? A.now : app;
   const saveIn = p === "rest" ? 0 : sv;
-  if (base > 0) {
-    const left = base - tot - saveIn, W = x => Math.max(0, Math.min(100, x / base * 100)).toFixed(1) + "%";
-    h += `<p class="muted" style="margin:8px 0 0">${p === "rest" ? `いまの残り ${yen(base)} のうち` : `収入 ${yen(base)}（今月の収入をもとに）のうち`}</p>
+  if (p === "rest") h += cashHtml(A, app);
+  if (base > 0 || real) {
+    const left = base - tot - saveIn, W = x => (base > 0 ? Math.max(0, Math.min(100, x / base * 100)) : 0).toFixed(1) + "%";
+    h += `<p class="muted" style="margin:8px 0 0">${real ? `実際にあるお金 ${base < 0 ? "−" : ""}${yen(Math.abs(base))} のうち` : p === "rest" ? `いまの残り（家計簿の計算） ${yen(base)} のうち` : `収入 ${yen(base)}（今月の収入をもとに）のうち`}</p>
       <div class="nbar"><i style="width:${W(tot)};background:var(--warn)"></i>${saveIn ? `<i style="width:${W(saveIn)};background:var(--sub)"></i>` : ""}<i style="width:${W(Math.max(0, left))};background:var(--accent)"></i></div>
       <div class="nleg"><span><b style="background:var(--warn)"></b>必要な支出</span>${saveIn ? `<span><b style="background:var(--sub)"></b>貯金 ${yen(saveIn)}</span>` : ""}<span><b style="background:var(--accent)"></b>節約しだいで残せる</span></div>
       <div class="res" style="margin-top:6px"><span>節約しだいで残せるお金</span><span class="big" style="${left < 0 ? "color:var(--warn)" : ""}">${left < 0 ? "−" : ""}${yen(Math.abs(Math.round(left / 10) * 10))}</span></div>
-      ${left < 0 ? `<p class="err" style="margin:4px 0 0">必要な支出が${p === "rest" ? "いまの残り" : "収入"}を超えそうです。</p>` : ""}`;
+      ${left < 0 ? `<p class="err" style="margin:4px 0 0">必要な支出が${real ? "実際にあるお金" : p === "rest" ? "いまの残り" : "収入"}を超えそうです。</p>` : ""}`;
   } else h += `<p class="muted" style="margin:8px 0 0">「💰 収入・繰越」に給与などを入れると、<b>節約しだいで残せるお金</b>も出ます。</p>`;
   h += `<p class="muted" style="margin:8px 0 0;font-size:12px">※ 目安です。家にまだ残っている分や、値上がりは入っていません。</p>`;
   body.innerHTML = h;
   body.querySelectorAll("details[data-sec]").forEach(d => d.ontoggle = () => { if (!!OPEN[d.dataset.sec] !== d.open) { OPEN[d.dataset.sec] = d.open; save(); } });
   $("needAdd").onclick = () => needEdit(null);
   if ($("needOff")) $("needOff").onclick = () => needOffEdit();
+  if ($("cashEdit")) $("cashEdit").onclick = () => cashEdit();
+  if ($("cashDel")) $("cashDel").onclick = () => { delete N.cash; save(); renderNeed(); };
   body.querySelectorAll("[data-nstock]").forEach(b => b.onclick = () => needStockPanel(N.items.find(x => x.id === b.dataset.nstock)));
   body.querySelectorAll("[data-nedit]").forEach(b => b.onclick = () => needEdit(N.items.find(x => x.id === b.dataset.nedit)));
   body.querySelectorAll("[data-nutil]").forEach(b => b.onclick = () => needUtilEdit(b.dataset.nutil));
