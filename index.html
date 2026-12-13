@@ -402,6 +402,9 @@ body.fsXL .navbar b{font-size:17px}
       <input class="t" id="pq" placeholder="例：卵、牛乳">
       <div id="pqTownBox" class="hidden"><label class="f">町でしぼる</label><select class="t" id="pqTown"></select></div>
       <div id="pres"></div>
+      <details class="mgd" id="kdBox"><summary><b>🏷 種類から選ぶ</b></summary><div class="row" id="kdChips" style="margin-top:6px"></div></details>
+      <div id="kdFill"></div>
+      <datalist id="kdList"></datalist>
     </div>
     <div class="card">
       <h2>📷 値札・チラシの値段をメモする</h2>
@@ -598,7 +601,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 34</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 35</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -1101,6 +1104,7 @@ async function readReceipt(blob, single, stopMulti, stopTurn, opt = {}) {
 - name は「何の商品か」が分かる日本語に直す。スーパーのレシートは「メーカー名・ブランド名＋商品名の略＋規格」をカタカナや略字で書くことが多いので、知識を使って読み解く。店名も手がかりにする（例: ロピアなどのスーパー、ドラッグストア、ホームセンター）。
   例: 「トマル コダマ ミックス」→ トマルは鶏卵の会社、コダマ＝小玉、ミックス＝サイズ混合 →「卵 小玉ミックス（トマル）」・食費
       「ギュウニュウ」→「牛乳」、「ﾒｲｼﾞｵｲｼｲｷﾞｭｳﾆｭｳ」→「明治おいしい牛乳」、「Bﾄｲﾚｯﾄﾍﾟｰﾊﾟｰ」→「トイレットペーパー」・日用品
+- kind は商品の種類。${KIND_RULE}分からなければ ""。
 - price はその商品に実際に払った金額（数量×単価なら掛けた後、値引きがあれば引いた後）。
 - 「値引」「割引」「%引」「クーポン」などの行は、商品として items に入れない。日本のレシートでは値引きの行は、値引きされる商品のすぐ下に書かれているので、その商品の price から引き、disc に引いた金額（正の数）を入れる。
 - 小計全体への値引き（どの商品か決められないクーポン・セット割など）は items に入れず、bill_discount に引いた金額（正の数）を入れる。ポイントで支払った分は値引きではないので bill_discount に入れない。
@@ -1111,7 +1115,7 @@ async function readReceipt(blob, single, stopMulti, stopTurn, opt = {}) {
 - payment は支払い方法。次の名前から選び、2つ以上使っていたら「・」でつなぐ（例: 現金・ポイント払い）: 現金、クレジットカード、デビットカード、電子マネー、QRコード決済、ポイント払い。ポイントを使った行（「○○ポイント利用」など）があれば、ポイント払いも入れる。貯まったポイントの表示だけなら入れない。不明なら空文字。
 - レシートではない、または読めない画像なら {"error":"理由"} だけを返す。一部のレシートだけ読めない場合は、読めたものだけを返す。
 次のJSONだけを返してください（count は読み取るレシートの枚数。必ず count、top の順に最初に書く。レシートが1枚でも receipts の配列にする）:
-{"count":1,"top":"up","receipts":[{"date":"2026-10-31","store":"○○スーパー","items":[{"raw":"ｷﾞｭｳﾆｭｳ","name":"牛乳","price":178,"disc":20,"cat":"${cats[0]}","guess":false}],"bill_discount":0,"bag":{"has":false,"price":0},"tax":{"amount":13,"included":true},"total":178,"payment":"現金"}]}`;
+{"count":1,"top":"up","receipts":[{"date":"2026-10-31","store":"○○スーパー","items":[{"raw":"ｷﾞｭｳﾆｭｳ","name":"牛乳","kind":"飲料・牛乳","price":178,"disc":20,"cat":"${cats[0]}","guess":false}],"bill_discount":0,"bag":{"has":false,"price":0},"tax":{"amount":13,"included":true},"total":178,"payment":"現金"}]}`;
   const stop = h => !!h && ((stopTurn && h.deg > 0) || (stopMulti && h.count > 1));
   let res;
   try { res = await sample.json(prompt, { images: [blob], use: single ? "crop" : "whole", ...opt, ...(stopMulti || stopTurn ? { stopWhen: t => stop(readHead(t)) } : {}) }); }
@@ -1164,6 +1168,7 @@ function fixDiscounts(r) {
     if (hit && (catNames().includes(hit.cat))) { o.name = hit.name || o.name; o.cat = hit.cat; delete o.guess; o.known = true; }
     // 設定で選んだ費目に、電気・ガス・水道以外の「ネット・電話・通信」をそろえる（前に自分で直した分があれば、そちらを優先）
     else if (state.netCat && catNames().includes(state.netCat) && NET_RE.test(`${name} ${raw} ${r.store || ""}`) && !NET_NOT.test(`${name} ${raw}`)) { o.cat = state.netCat; delete o.guess; }
+    const kind = cleanKind(it.kind); if (kind && !hasKind(o)) kindMap()[normName(o.name)] = kind;
     out.push(o);
   }
   // 全体への値引きは、金額の割合で各商品に分ける
@@ -2653,7 +2658,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "34";
+const APP_VER = "35";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2726,6 +2731,15 @@ $("noCarry").onchange = e => { state.noCarry = !e.target.checked; save(); render
 // ===== 値段しらべ：買った値段（レシート）と、値札・チラシで見た値段（値段メモ） =====
 // 値段メモは state.prices に分けてためる。買っていないので、家計簿の支出には入らない
 const priceMemos = () => (state.prices = Array.isArray(state.prices) ? state.prices : []);
+// 商品の「種類」（例：ペット・ドッグフード）。商品名にその言葉がなくても、探して比べられるようにする。
+// state.kinds は { 商品名: 種類 }（直した種類や、あとから付けた種類）。値段メモの品は、品そのものの kind も使う
+const kindMap = () => (state.kinds = state.kinds || {});
+const hasKind = x => Object.prototype.hasOwnProperty.call(kindMap(), normName(x.name)) || !!x.kind;
+const kindOf = x => { const K = kindMap(), k = normName(x.name); return Object.prototype.hasOwnProperty.call(K, k) ? K[k] : x.kind || ""; };
+// 検索用にそろえる（ひらがな→カタカナ、「ドックフード」→「ドッグフード」）
+const findKey = t => normName(t).replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96)).replace(/ドック(?=フード)/g, "ドッグ");
+// 種類を付ける対象（固定費や通帳の引き落としは送らない）
+const goodsItems = () => [...recItems().map(r => r.it), ...priceMemos().flatMap(m => m.items || [])].filter(x => x && x.name);
 const memoYen = v => Math.max(0, Math.floor(Number(String(v ?? "").normalize("NFKC").replace(/[^\d.]/g, "")) || 0)); // 1円より下は切り捨て
 const withTax = (excl, rate) => Math.floor(excl * (100 + rate) / 100);
 const shopName = m => [m.town, m.store].filter(Boolean).join(" ") || "（店名なし）";
@@ -2735,29 +2749,85 @@ const sameShop = (a, b) => { a = normName(a).slice(0, 4); b = normName(b).slice(
 function memoItem(it) {
   const name = String((it && it.name) || "").trim().slice(0, 60);
   const incl = memoYen(it && it.price_incl), excl = memoYen(it && it.price_excl), rate = Number(it && it.rate) === 10 ? 10 : 8;
-  return { name, price: incl || (excl ? withTax(excl, rate) : 0), ...(excl ? { excl, rate } : {}), ...(!incl && excl ? { calc: true } : {}) };
+  const kind = String((it && it.kind) || "").trim().slice(0, 30);
+  return { name, ...(kind ? { kind } : {}), price: incl || (excl ? withTax(excl, rate) : 0), ...(excl ? { excl, rate } : {}), ...(!incl && excl ? { calc: true } : {}) };
 }
 function searchPrices() {
-  const q = normName($("pq").value); if (!q) { $("pres").innerHTML = ""; return; }
+  const q = findKey($("pq").value); if (!q) { $("pres").innerHTML = ""; return; }
   const town = $("pqTown").value, shops = priceMemos().filter(m => m.town === town).map(m => m.store);
-  const rows = [], hit = x => normName(x.name).includes(q) || normName(x.raw || "").includes(q);
+  const rows = [], hit = x => [x.name, x.raw, kindOf(x)].some(t => findKey(t).includes(q));
   state.entries.forEach(e => {
     if (town && !shops.some(n => sameShop(n, e.store))) return; // レシートには町がないので、その町でメモした店と同じ店だけ
-    e.items.forEach(x => { if (hit(x)) rows.push({ date: e.date, shop: e.store || "（店名なし）", name: x.name, price: x.price }); });
+    e.items.forEach(x => { if (hit(x)) rows.push({ date: e.date, shop: e.store || "（店名なし）", name: x.name, price: x.price, kind: kindOf(x) }); });
   });
   priceMemos().forEach(m => {
     if (town && m.town !== town) return;
-    (m.items || []).forEach(x => { if (hit(x)) rows.push({ date: m.date, shop: shopName(m), name: x.name, price: x.price, seen: true, calc: x.calc }); });
+    (m.items || []).forEach(x => { if (hit(x)) rows.push({ date: m.date, shop: shopName(m), name: x.name, price: x.price, kind: kindOf(x), seen: true, calc: x.calc }); });
   });
   rows.sort((a, b) => b.date.localeCompare(a.date));
   if (!rows.length) { $("pres").innerHTML = `<p class="muted">見つかりませんでした。</p>`; return; }
   const low = rows.reduce((a, r) => r.price < a.price ? r : a), day = d => (d.slice(0, 4) !== todayStr().slice(0, 4) ? d.slice(0, 4) + "/" : "") + md(d);
   $("pres").innerHTML = `<p style="margin:8px 0 4px"><b>いちばん安いのは ${esc(low.shop)} の ${yen(low.price)}</b><br><span class="muted" style="font-size:12px">${day(low.date)}に${low.seen ? "見た" : "買った"}値段「${esc(low.name)}」。量がちがう商品もあるので、商品名もあわせて見てください。</span></p>
-    <div class="tablebox" style="max-height:320px"><table><thead><tr><th>日付</th><th>店</th><th>商品</th><th class="num">値段</th></tr></thead><tbody>${rows.slice(0, 60).map(r =>
-    `<tr><td>${day(r.date)}</td><td>${esc(r.shop)}</td><td>${r.seen ? "👀 " : ""}${esc(r.name)}</td><td class="num">${r.calc ? "約" : ""}${yen(r.price)}</td></tr>`).join("")}</tbody></table></div>
+    <div class="tablebox" style="max-height:320px"><table><thead><tr><th>店・日付</th><th>商品</th><th class="num">値段</th></tr></thead><tbody>${rows.slice(0, 60).map(r =>
+    `<tr><td style="white-space:normal">${esc(r.shop)}<div class="muted" style="font-size:11px">${day(r.date)}</div></td><td data-kn="${esc(r.name)}" style="cursor:pointer;white-space:normal">${r.seen ? "👀 " : ""}${esc(r.name)}<div class="muted" style="font-size:11px">🏷 ${esc(r.kind || "種類なし")}</div></td><td class="num">${r.calc ? "約" : ""}${yen(r.price)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">商品名を押すと、種類を直せます。</p>
     ${rows.some(r => r.seen) ? `<p class="muted" style="margin:4px 0 0;font-size:12px">👀＝値札・チラシで見た値段（買っていない）${rows.some(r => r.calc) ? "　約＝税抜から税込を計算した値段" : ""}</p>` : ""}`;
 }
 $("pq").oninput = searchPrices;
+function renderKinds() {
+  const all = [...state.entries.flatMap(e => e.items || []), ...priceMemos().flatMap(m => m.items || [])], count = {};
+  all.forEach(x => { const k = kindOf(x); if (k) count[k] = (count[k] || 0) + 1; });
+  const kinds = Object.keys(count).sort((a, b) => a.localeCompare(b, "ja"));
+  $("kdChips").innerHTML = kinds.map(k => `<button class="btn sm" data-kind="${esc(k)}">${esc(k)}（${count[k]}）</button>`).join("") || `<p class="muted" style="margin:0">まだ種類の付いた品がありません。</p>`;
+  $("kdList").innerHTML = kinds.map(k => `<option value="${esc(k)}"></option>`).join("");
+  const rest = new Set(goodsItems().filter(x => !hasKind(x)).map(x => normName(x.name))).size;
+  if (!kindBusy) $("kdFill").innerHTML = rest ? `<p style="margin:8px 0 0"><button class="btn sm main" id="kdGo">🏷 種類を付ける（まだの品 ${rest}）</button><br><span class="muted" style="font-size:12px">商品名の一覧をAIに送って、種類を付けます（1回で300品まで）。</span></p>` : "";
+  if ($("kdGo")) $("kdGo").onclick = fillKinds;
+}
+const KIND_RULE = `種類は「大きな分け方・一般的な呼び名」の形で書く。大きな分け方は 食品・飲料・ペット・日用品・医薬品・衣類・その他 のどれか。呼び名はメーカー名や商品名ではなく、店の売り場で使う言葉にする（例: 食品・アイス、食品・ガム、食品・食パン、食品・卵、飲料・牛乳、ペット・ドッグフード、ペット・キャットフード、ペット・猫砂、日用品・洗剤、日用品・トイレットペーパー）。同じ種類の品には、必ず同じ言葉を使う。`;
+const cleanKind = v => String(v || "").trim().slice(0, 30);
+let kindBusy = false;
+async function fillKinds() {
+  if (kindBusy) return;
+  const box = $("kdFill");
+  if (!sample) { box.innerHTML = `<p class="err">${esc(ERR.no_key || "この画面ではAIが使えません。")}商品名を押して、手で種類を入れることもできます。</p>`; return; }
+  const seen = new Set(), names = [];
+  goodsItems().forEach(x => { const k = normName(x.name); if (!hasKind(x) && !seen.has(k)) { seen.add(k); names.push(x.name); } });
+  const todo = names.slice(0, 300), used = [...new Set(Object.values(kindMap()).filter(Boolean))].slice(0, 80);
+  kindBusy = true;
+  try {
+    for (let i = 0; i < todo.length; i += 100) {
+      box.innerHTML = `<p class="muted">⏳ 種類を付けています…（${i}/${todo.length}品）</p>`;
+      const part = todo.slice(i, i + 100);
+      const res = await sample.json(`次の商品名の一覧に、それぞれ種類を付けてください。
+${KIND_RULE}${used.length ? `\nこれまでに使った種類: ${used.join("、")}` : ""}
+商品ではないもの（料金・手数料など）や、何か分からないものは "" にする。
+次のJSONだけを返してください（n は一覧の番号）:
+{"items":[{"n":1,"kind":"食品・アイス"}]}
+一覧:
+${part.map((n, j) => `${j + 1}. ${n}`).join("\n")}`);
+      const list = res && Array.isArray(res.items) ? res.items : [];
+      if (!list.length) throw { code: "invalid_json" };
+      list.forEach(r => { const n = part[Number(r && r.n) - 1]; if (n) kindMap()[normName(n)] = cleanKind(r.kind); });
+      save();
+    }
+    kindBusy = false; renderKinds(); searchPrices(); toast("種類を付けました");
+  } catch (e) {
+    kindBusy = false; renderKinds(); searchPrices();
+    $("kdFill").insertAdjacentHTML("beforeend", `<p class="err">${esc(errMsg(e))}</p>`);
+  }
+}
+function openKindForm(name) {
+  const item = goodsItems().find(x => x.name === name) || { name };
+  openPanel(`<h2>🏷 種類を直す</h2><p style="margin-top:0">${esc(name)}</p>
+    <input class="t" id="kdIn" list="kdList" maxlength="30" value="${esc(kindOf(item))}" placeholder="例：ペット・ドッグフード">
+    <p class="muted" style="margin:6px 0 0;font-size:12px">同じ商品名の品は、すべてこの種類になります。</p>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="kdNo">やめる</button><button class="btn main" id="kdOk">決める</button></div>`);
+  $("kdNo").onclick = () => closePanel();
+  $("kdOk").onclick = () => { kindMap()[normName(name)] = cleanKind($("kdIn").value); save(); closePanel(); renderKinds(); searchPrices(); toast("種類を直しました"); };
+}
+$("pres").addEventListener("click", e => { const t = e.target.closest("[data-kn]"); if (t) openKindForm(t.dataset.kn); });
+$("kdChips").addEventListener("click", e => { const b = e.target.closest("[data-kind]"); if (b) { $("pq").value = b.dataset.kind; searchPrices(); $("pq").scrollIntoView({ block: "start" }); } });
 $("pqTown").onchange = searchPrices;
 
 let pmDraft = null, pmBusy = false; // pmDraft：保存する前の一覧 { id（直しているメモ）, items }
@@ -2770,7 +2840,7 @@ function renderPrices() {
   $("pmTowns").innerHTML = towns.map(t => `<option value="${esc(t)}"></option>`).join("");
   $("pmStores").innerHTML = uniq([...L.map(m => m.store), ...state.entries.map(e => e.store)]).map(t => `<option value="${esc(t)}"></option>`).join("");
   if (!$("pmDate").value) $("pmDate").value = todayStr();
-  searchPrices();
+  searchPrices(); renderKinds();
   $("pmList").innerHTML = L.length ? L.slice().sort((a, b) => b.date.localeCompare(a.date)).map(m => `<details class="mgd"><summary><b>${esc(shopName(m))}</b> ${m.date.slice(0, 4)}/${md(m.date)}（${(m.items || []).length}品）</summary>
       ${(m.items || []).map(x => `<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px dashed var(--line)"><span>${esc(x.name)}</span><span style="white-space:nowrap">${x.calc ? "約" : ""}${yen(x.price)}</span></div>`).join("")}
       <div class="row" style="margin-top:6px"><button class="btn sm" data-pmedit="${esc(m.id)}">直す</button><button class="btn sm" data-pmdel="${esc(m.id)}">消す</button></div></details>`).join("")
@@ -2796,6 +2866,7 @@ function renderPmDraft() {
   if (!d) { el.innerHTML = ""; return; }
   el.innerHTML = `<p style="margin:10px 0 4px"><b>保存する前の確認</b>（値段は税込）</p>` + d.items.map((x, i) => `<div style="padding:6px 0;border-bottom:1px dashed var(--line)">
       <div style="display:flex;gap:6px;align-items:center"><input class="t" data-pmn="${i}" value="${esc(x.name)}" placeholder="商品名" aria-label="商品名" style="flex:1"><input class="t" data-pmp="${i}" value="${x.price || ""}" inputmode="decimal" placeholder="税込" aria-label="税込の値段" style="width:6em;flex:none;text-align:right"><button class="btn sm" data-pmx="${i}" aria-label="この行を消す">✕</button></div>
+      <input class="t" data-pmk="${i}" list="kdList" maxlength="30" value="${esc(kindOf(x))}" placeholder="種類（例：ペット・ドッグフード）" aria-label="種類" style="margin-top:4px;font-size:14px;padding:6px 10px">
       ${x.excl ? `<div class="muted" style="font-size:12px;margin-top:3px">税抜 ${yen(x.excl)}${x.calc ? `　→　税込は <select data-pmr="${i}" aria-label="税率"><option value="8"${x.rate === 8 ? " selected" : ""}>8%</option><option value="10"${x.rate === 10 ? " selected" : ""}>10%</option></select> で計算しました` : ""}</div>` : ""}</div>`).join("") +
     `<div class="row" style="margin-top:8px"><button class="btn sm" id="pmAdd">＋ 行を足す</button></div>
     <div class="row" style="margin-top:8px"><button class="btn main" id="pmSave">保存する</button><button class="btn" id="pmCancel">やめる</button></div>`;
@@ -2809,6 +2880,7 @@ function renderPmDraft() {
 $("pmDraft").addEventListener("input", e => {
   const t = e.target.dataset; if (!pmDraft) return;
   if (t.pmn !== undefined) pmDraft.items[+t.pmn].name = e.target.value;
+  if (t.pmk !== undefined) { const x = pmDraft.items[+t.pmk]; x.kind = e.target.value; x.kindSet = true; }
   if (t.pmp !== undefined) { const x = pmDraft.items[+t.pmp]; x.price = memoYen(e.target.value); delete x.calc; }
 });
 $("pmDraft").addEventListener("change", e => {
@@ -2827,7 +2899,11 @@ function savePmDraft() {
   const rows = d.items.filter(x => x.name.trim() || x.price);
   if (!rows.length) { toast("商品を1つ以上入れてください"); return; }
   if (rows.some(x => !x.name.trim() || !x.price)) { toast("商品名か値段が空の行があります"); return; }
-  const items = rows.map(x => ({ ...x, name: x.name.trim().slice(0, 60) }));
+  const items = rows.map(x => {
+    const it = { ...x, name: x.name.trim().slice(0, 60) };
+    if (it.kindSet) kindMap()[normName(it.name)] = cleanKind(it.kind); // 手で入れた種類は、同じ商品名の品すべてに使う
+    delete it.kindSet; if (!it.kind) delete it.kind; return it;
+  });
   const L = priceMemos(), old = d.id && L.find(x => x.id === d.id);
   const same = !old && L.find(x => x.town === town && x.store === store && x.date === date); // 同じ日の同じ店は、1つにまとめる
   if (old) Object.assign(old, { town, store, date, items });
@@ -2852,7 +2928,8 @@ async function readPriceTags(blob) {
 - 値段が読めない商品や、数字に自信がないものは入れない。推測で作らない。
 - 商品と値段が1つも読めないときは {"error":"理由"} だけを返す。
 次のJSONだけを返してください:
-{"items":[{"name":"牛乳 1000ml","price_incl":213,"price_excl":198,"rate":8}]}`;
+- kind は商品の種類。${KIND_RULE}
+{"items":[{"name":"牛乳 1000ml","kind":"飲料・牛乳","price_incl":213,"price_excl":198,"rate":8}]}`;
   const res = await sample.json(prompt, { images: [blob] });
   if (!res || res.error) throw { code: "refused", message: res && res.error };
   const items = (Array.isArray(res.items) ? res.items : []).map(memoItem).filter(x => x.name && x.price);
@@ -3787,7 +3864,7 @@ function cleanState(raw) {
   F.loans = arr(F.loans).filter(l => l && okId(l.id) && okDate(l.date) && LOAN_SIGN[l.type]).map(l => ({ ...l, who: String(l.who || ""), memo: String(l.memo || ""), amount: yenN(l.amount) }));
   F.banks = arr(F.banks).filter(b => b && okId(b.id)).map(b => ({ ...b, name: String(b.name || "通帳"), rows: arr(b.rows).filter(r => r && okId(r.id) && okDate(r.date)) }));
   F.prices = arr(F.prices).filter(m => m && okId(m.id) && okDate(m.date) && Array.isArray(m.items)).map(m => ({ id: m.id, date: m.date, town: String(m.town || ""), store: String(m.store || ""),
-    items: m.items.filter(x => x && x.name).map(x => ({ name: String(x.name), price: yenN(x.price), ...(x.excl ? { excl: yenN(x.excl), rate: Number(x.rate) === 10 ? 10 : 8 } : {}), ...(x.calc ? { calc: true } : {}) })) }));
+    items: m.items.filter(x => x && x.name).map(x => ({ name: String(x.name), ...(x.kind ? { kind: String(x.kind).slice(0, 30) } : {}), price: yenN(x.price), ...(x.excl ? { excl: yenN(x.excl), rate: Number(x.rate) === 10 ? 10 : 8 } : {}), ...(x.calc ? { calc: true } : {}) })) }));
   F.income = obj(F.income);
   // 以前の版のファイルは、通帳の給与が「給与」の欄に足されているので取り除く（migrateBank と同じ）
   if (!F.bankMig) F.banks.forEach(b => b.rows.forEach(r => { const x = r.income && r.in && F.income[r.date.slice(0, 7)]; if (x) x.salary = Math.max(0, (x.salary || 0) - r.in); }));
@@ -3851,7 +3928,7 @@ async function applyMerge(P, images, pick) {
   [...P.adds, ...sim].forEach(e => { if (!have.has(e.id)) { have.add(e.id); S.entries.push({ ...e, hasImg: imgOk.has(e.id) }); } });
   chg.forEach(({ own, inc }) => { const i = S.entries.findIndex(x => x.id === own.id); if (i >= 0) S.entries[i] = { ...inc, hasImg: imgOk.has(inc.id) || !!S.entries[i].hasImg, thumb: inc.thumb || S.entries[i].thumb || "" }; });
   const F = P.F, fill = k => { S[k] = { ...obj(F[k]), ...obj(S[k]) }; };
-  fill("dict"); fill("bankDict"); fill("review");
+  fill("dict"); fill("kinds"); fill("bankDict"); fill("review");
   S.fixed = arr(S.fixed); S.fixedDone = { ...P.done, ...obj(S.fixedDone) };
   const addFixed = P.fixed.filter((_, i) => pick.fix.has(i)); S.fixed.push(...addFixed);
   S.loans = arr(S.loans).concat(P.loans);
