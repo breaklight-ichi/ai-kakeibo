@@ -398,10 +398,28 @@ body.fsXL .navbar b{font-size:17px}
   <section id="tab-price" class="hidden">
     <div class="card">
       <h2>💴 商品の値段をしらべる</h2>
-      <p class="muted" style="margin-top:0">商品名を入れると、今までどの店でいくらで買ったかが分かります。</p>
+      <p class="muted" style="margin-top:0">商品名を入れると、今まで買った値段と、値札・チラシで見た値段が分かります。</p>
       <input class="t" id="pq" placeholder="例：卵、牛乳">
+      <div id="pqTownBox" class="hidden"><label class="f">町でしぼる</label><select class="t" id="pqTown"></select></div>
       <div id="pres"></div>
     </div>
+    <div class="card">
+      <h2>📷 値札・チラシの値段をメモする</h2>
+      <p class="muted" style="margin-top:0">買っていない商品の値段も、ためておくと上の検索に出ます。家計簿の支出には入りません。</p>
+      <label class="f">町の名前</label><input class="t" id="pmTown" list="pmTowns" maxlength="30" placeholder="例：港北">
+      <label class="f">店の名前</label><input class="t" id="pmStore" list="pmStores" maxlength="40" placeholder="例：ロピア">
+      <label class="f">見た日</label><input class="t" type="date" id="pmDate">
+      <datalist id="pmTowns"></datalist><datalist id="pmStores"></datalist>
+      <div class="row" style="margin-top:10px">
+        <label class="pick main"><span>📷 値札を撮る</span><input type="file" accept="image/*" capture="environment" id="pmCam"></label>
+        <label class="pick"><span>🖼 写真から</span><input type="file" accept="image/*" id="pmPic" multiple></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="pmHand">✍ 手で入れる</button></div>
+      <p class="muted" style="margin:6px 0 0;font-size:12px">写真はAIで読み取るだけで、アプリには残しません。店の中で撮るときは、店の決まりを守ってください。</p>
+      <div id="pmStatus"></div>
+      <div id="pmDraft"></div>
+    </div>
+    <div class="card"><h2>🗂 ためた値段メモ</h2><div id="pmList"></div></div>
   </section>
 
   <section id="tab-chart" class="hidden">
@@ -580,7 +598,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 33</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 34</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -632,7 +650,7 @@ const DEFAULT_TPL = {
 };
 const FIELDS = { date: "日付", store: "店名", item: "品目", category: "費目", amount: "金額", payment: "支払い", memo: "メモ", other: "（空欄）" };
 
-let state = { tpl: structuredClone(DEFAULT_TPL), entries: [], dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, jobs: [], pending: [], jobTotal: 0 };
+let state = { tpl: structuredClone(DEFAULT_TPL), entries: [], dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, prices: [], jobs: [], pending: [], jobTotal: 0 };
 const normName = t => String(t || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
 let month = todayStr().slice(0, 7);
 let tab = "home";
@@ -1289,7 +1307,7 @@ const PAGES = [
   { id: "wallet", icon: "👛", name: "財布", desc: "財布の中身と計算を合わせる" },
   { id: "loan", icon: "🤝", name: "貸し借り", desc: "知人・身内とのお金（仮想金額）" },
   { id: "list", icon: "🧾", name: "レシート", desc: "レシートの記録・直す、手で入力" },
-  { id: "price", icon: "💴", name: "値段しらべ", desc: "商品をどの店でいくらで買ったか" },
+  { id: "price", icon: "💴", name: "値段しらべ", desc: "買った値段と、値札で見た値段" },
   { id: "chart", icon: "📊", name: "グラフ", desc: "来月の見通し・支出の移り変わり・ふり返り" },
   { id: "bank", icon: "🏦", name: "通帳", desc: "通帳を撮って引き落としを家計簿へ" },
   { id: "export", icon: "📤", name: "書き出し", desc: "Excel・PDFで保存（パソコンで管理）", wide: true }
@@ -1499,7 +1517,7 @@ function render() {
   applyLayout();
   const T = totals();
   $("sum").textContent = yen(T.sum);
-  renderMoney(); renderLoans(); renderWallet(); applyLayout(); if (tab === "bank") renderBank(); if (tab === "list") updImgInfo(); if (tab === "chart") { renderCharts(); renderReview(); } if (tab === "tpl") renderFixed();
+  renderMoney(); renderLoans(); renderWallet(); applyLayout(); if (tab === "price") renderPrices(); if (tab === "bank") renderBank(); if (tab === "list") updImgInfo(); if (tab === "chart") { renderCharts(); renderReview(); } if (tab === "tpl") renderFixed();
   const max = Math.max(1, ...sheetCats(T).map(c => Math.max(T.byCat[c.name] || 0, c.budget || 0)));
   $("bars").innerHTML = sheetCats(T).filter(c => T.byCat[c.name] || c.budget).map(c => {
     const v = T.byCat[c.name] || 0, over = c.budget && v > c.budget;
@@ -2219,7 +2237,7 @@ function renderDraft() {
   openPanel(`
     ${d.thumb ? `<div class="dsplit"><div class="dimg"><div class="row" style="justify-content:center;margin-bottom:8px"><button class="btn sm" id="dTurnL">↺ 左に回す</button><button class="btn sm" id="dTurnR">↻ 右に回す</button>${sample && !d.id && !d.whole && d.full instanceof Blob ? `<button class="btn sm" id="dReread">🔄 この向きで読み直す</button>` : ""}${canResplit(d) ? `<button class="btn sm" id="dSplit">✂ 切り分けて読み直す</button>` : ""}</div><img class="thumb" src="${d.thumb}" alt="" id="dThumb" style="cursor:zoom-in">${(d.full || d.hasImg) ? `<p class="muted" style="text-align:center;margin:-6px 0 8px">画像を押すと大きく見られます</p>` : ""}${d.dbg && !d.id ? `<details style="margin:0 0 10px"><summary class="muted" style="cursor:pointer">🔎 読み取りの記録（うまくいかないとき用）</summary><p class="muted" style="margin:4px 0;font-size:12px">AIが答えた場所の数字や、使ったAIの名前などです。レシートの画像・店名・金額・鍵は入りません。</p><textarea class="t" id="dDbg" rows="5" readonly style="width:100%;font-size:12px">${esc(d.dbg)}</textarea><button class="btn sm" id="dDbgCopy">記録をコピー</button></details>` : ""}</div><div class="dform">` : ""}
     ${!d.id && !d.manual && !d.busy && d.store !== undefined && (d.items || []).length && !d.err ? `<p style="margin:0 0 4px;text-align:right"><button class="repl" id="dReport">⚑ AIの答えを報告</button></p>` : ""}
-    <h2>${d.id ? "記録を直す" : d.manual ? (d.thumb ? "手で入力（写真を見ながら）" : "手で入力") : "読み取った内容"}${d.qn > 1 ? `<span class="muted" style="font-weight:400">（${d.qi}/${d.qn}枚目）</span>` : ""}${d.pid ? `<span class="muted" style="font-weight:400">（残り${(state.pending || []).length}件）</span>` : ""}</h2>
+    <h2>${d.id ? "記録を直す" : d.manual ? (d.thumb ? "手で入力（写真を見ながら）" : "手で入力") : d.err ? "手で入力（読み取れませんでした）" : "読み取った内容"}${d.qn > 1 ? `<span class="muted" style="font-weight:400">（${d.qi}/${d.qn}枚目）</span>` : ""}${d.pid ? `<span class="muted" style="font-weight:400">（残り${(state.pending || []).length}件）</span>` : ""}</h2>
     ${d.qn > 1 && d.qi === 1 && !d.whole ? `<p class="note" style="margin:0 0 8px">1枚の写真から${d.qn}枚のレシートを見つけて、1枚ずつ切り分けて読みました。1枚ずつ確かめて書き込んでください。</p>` : ""}
     ${d.note ? `<p class="note" style="margin:0 0 8px">${esc(d.note)}</p>` : ""}
     ${(() => { const du = findDup(d); return du ? `<p class="diff bad" style="margin:0 0 8px">⚠ 同じ日・同じ金額の記録がもうあります（${esc(du.store || "店名なし")} ${yen(entrySum(du))}）。二重に書き込んでいないか確かめてください。</p>` : ""; })()}
@@ -2481,7 +2499,7 @@ $("picFile").onchange = async e => {
 const PICK = "ai-kakeibo-pick";
 let pickTimer = 0;
 function clearPickMark() { clearTimeout(pickTimer); try { localStorage.removeItem(PICK); } catch (e) {} }
-["camFile", "picFile"].forEach(id => {
+["camFile", "picFile", "pmCam", "pmPic"].forEach(id => {
   $(id).addEventListener("click", () => { clearTimeout(pickTimer); try { localStorage.setItem(PICK, String(Date.now())); } catch (e) {} });
   $(id).addEventListener("cancel", clearPickMark);
   $(id).addEventListener("change", clearPickMark);
@@ -2635,7 +2653,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "33";
+const APP_VER = "34";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2705,18 +2723,165 @@ $("startYm").onchange = e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) setStar
 $("startNow").onclick = () => setStart(todayStr().slice(0, 7));
 $("startClr").onclick = () => setStart(null);
 $("noCarry").onchange = e => { state.noCarry = !e.target.checked; save(); render(); toast(e.target.checked ? "前の月の残りを繰り越します" : "繰越なしにしました（どの月も0円から）"); };
-$("pq").oninput = () => {
+// ===== 値段しらべ：買った値段（レシート）と、値札・チラシで見た値段（値段メモ） =====
+// 値段メモは state.prices に分けてためる。買っていないので、家計簿の支出には入らない
+const priceMemos = () => (state.prices = Array.isArray(state.prices) ? state.prices : []);
+const memoYen = v => Math.max(0, Math.floor(Number(String(v ?? "").normalize("NFKC").replace(/[^\d.]/g, "")) || 0)); // 1円より下は切り捨て
+const withTax = (excl, rate) => Math.floor(excl * (100 + rate) / 100);
+const shopName = m => [m.town, m.store].filter(Boolean).join(" ") || "（店名なし）";
+// 同じ店かどうか（頭4文字で比べる。「ロピア」と「ロピア 港北店」は同じ）
+const sameShop = (a, b) => { a = normName(a).slice(0, 4); b = normName(b).slice(0, 4); return !!a && !!b && (a.startsWith(b) || b.startsWith(a)); };
+// AIや入力欄の1行を、保存する形にそろえる。税込がなければ、税抜から計算して calc を付ける
+function memoItem(it) {
+  const name = String((it && it.name) || "").trim().slice(0, 60);
+  const incl = memoYen(it && it.price_incl), excl = memoYen(it && it.price_excl), rate = Number(it && it.rate) === 10 ? 10 : 8;
+  return { name, price: incl || (excl ? withTax(excl, rate) : 0), ...(excl ? { excl, rate } : {}), ...(!incl && excl ? { calc: true } : {}) };
+}
+function searchPrices() {
   const q = normName($("pq").value); if (!q) { $("pres").innerHTML = ""; return; }
-  const rows = [];
-  state.entries.forEach(e => e.items.forEach(x => { if (normName(x.name).includes(q) || normName(x.raw || "").includes(q)) rows.push({ e, x }); }));
-  rows.sort((a, b) => b.e.date.localeCompare(a.e.date));
+  const town = $("pqTown").value, shops = priceMemos().filter(m => m.town === town).map(m => m.store);
+  const rows = [], hit = x => normName(x.name).includes(q) || normName(x.raw || "").includes(q);
+  state.entries.forEach(e => {
+    if (town && !shops.some(n => sameShop(n, e.store))) return; // レシートには町がないので、その町でメモした店と同じ店だけ
+    e.items.forEach(x => { if (hit(x)) rows.push({ date: e.date, shop: e.store || "（店名なし）", name: x.name, price: x.price }); });
+  });
+  priceMemos().forEach(m => {
+    if (town && m.town !== town) return;
+    (m.items || []).forEach(x => { if (hit(x)) rows.push({ date: m.date, shop: shopName(m), name: x.name, price: x.price, seen: true, calc: x.calc }); });
+  });
+  rows.sort((a, b) => b.date.localeCompare(a.date));
   if (!rows.length) { $("pres").innerHTML = `<p class="muted">見つかりませんでした。</p>`; return; }
-  const by = {}; rows.forEach(({ e, x }) => { const k = e.store || "（店名なし）"; (by[k] = by[k] || []).push(x.price); });
-  const stores = Object.entries(by).map(([k, v]) => ({ k, min: Math.min(...v), n: v.length })).sort((a, b) => a.min - b.min);
-  $("pres").innerHTML = `<p style="margin:8px 0 4px"><b>いちばん安かったのは ${esc(stores[0].k)} の ${yen(stores[0].min)}</b></p>
-    <div class="tablebox" style="max-height:320px"><table><thead><tr><th>日付</th><th>店</th><th>商品</th><th class="num">値段</th></tr></thead><tbody>${rows.slice(0, 60).map(({ e, x }) =>
-    `<tr><td>${e.date.slice(0, 4) !== todayStr().slice(0, 4) ? e.date.slice(0, 4) + "/" : ""}${md(e.date)}</td><td>${esc(e.store)}</td><td>${esc(x.name)}</td><td class="num">${yen(x.price)}</td></tr>`).join("")}</tbody></table></div>`;
+  const low = rows.reduce((a, r) => r.price < a.price ? r : a), day = d => (d.slice(0, 4) !== todayStr().slice(0, 4) ? d.slice(0, 4) + "/" : "") + md(d);
+  $("pres").innerHTML = `<p style="margin:8px 0 4px"><b>いちばん安いのは ${esc(low.shop)} の ${yen(low.price)}</b><br><span class="muted" style="font-size:12px">${day(low.date)}に${low.seen ? "見た" : "買った"}値段「${esc(low.name)}」。量がちがう商品もあるので、商品名もあわせて見てください。</span></p>
+    <div class="tablebox" style="max-height:320px"><table><thead><tr><th>日付</th><th>店</th><th>商品</th><th class="num">値段</th></tr></thead><tbody>${rows.slice(0, 60).map(r =>
+    `<tr><td>${day(r.date)}</td><td>${esc(r.shop)}</td><td>${r.seen ? "👀 " : ""}${esc(r.name)}</td><td class="num">${r.calc ? "約" : ""}${yen(r.price)}</td></tr>`).join("")}</tbody></table></div>
+    ${rows.some(r => r.seen) ? `<p class="muted" style="margin:4px 0 0;font-size:12px">👀＝値札・チラシで見た値段（買っていない）${rows.some(r => r.calc) ? "　約＝税抜から税込を計算した値段" : ""}</p>` : ""}`;
+}
+$("pq").oninput = searchPrices;
+$("pqTown").onchange = searchPrices;
+
+let pmDraft = null, pmBusy = false; // pmDraft：保存する前の一覧 { id（直しているメモ）, items }
+function renderPrices() {
+  const L = priceMemos(), uniq = a => [...new Set(a.filter(Boolean))].sort((x, y) => x.localeCompare(y, "ja"));
+  const towns = uniq(L.map(m => m.town)), cur = $("pqTown").value;
+  $("pqTown").innerHTML = `<option value="">全部の町</option>` + towns.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  $("pqTown").value = towns.includes(cur) ? cur : "";
+  $("pqTownBox").classList.toggle("hidden", !towns.length);
+  $("pmTowns").innerHTML = towns.map(t => `<option value="${esc(t)}"></option>`).join("");
+  $("pmStores").innerHTML = uniq([...L.map(m => m.store), ...state.entries.map(e => e.store)]).map(t => `<option value="${esc(t)}"></option>`).join("");
+  if (!$("pmDate").value) $("pmDate").value = todayStr();
+  searchPrices();
+  $("pmList").innerHTML = L.length ? L.slice().sort((a, b) => b.date.localeCompare(a.date)).map(m => `<details class="mgd"><summary><b>${esc(shopName(m))}</b> ${m.date.slice(0, 4)}/${md(m.date)}（${(m.items || []).length}品）</summary>
+      ${(m.items || []).map(x => `<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px dashed var(--line)"><span>${esc(x.name)}</span><span style="white-space:nowrap">${x.calc ? "約" : ""}${yen(x.price)}</span></div>`).join("")}
+      <div class="row" style="margin-top:6px"><button class="btn sm" data-pmedit="${esc(m.id)}">直す</button><button class="btn sm" data-pmdel="${esc(m.id)}">消す</button></div></details>`).join("")
+    : `<p class="muted">まだありません。上の「📷 値札を撮る」か「✍ 手で入れる」でためられます。</p>`;
+}
+$("pmList").addEventListener("click", e => {
+  const ed = e.target.dataset.pmedit, del = e.target.dataset.pmdel;
+  if (ed) {
+    const m = priceMemos().find(x => x.id === ed); if (!m) return;
+    if (pmBusy || (pmDraft && pmDraft.items.length)) { toast("保存する前の一覧があります。先に「保存する」か「やめる」を押してください"); return; }
+    pmDraft = { id: m.id, items: (m.items || []).map(x => ({ ...x })) };
+    $("pmTown").value = m.town || ""; $("pmStore").value = m.store || ""; $("pmDate").value = m.date;
+    renderPmDraft(); $("pmTown").scrollIntoView({ block: "center" });
+  } else if (del) {
+    if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = "もう一度押すと消えます"; return; }
+    state.prices = priceMemos().filter(x => x.id !== del);
+    if (pmDraft && pmDraft.id === del) pmDraft.id = null;
+    save(); renderPrices(); toast("値段メモを消しました");
+  }
+});
+function renderPmDraft() {
+  const d = pmDraft, el = $("pmDraft");
+  if (!d) { el.innerHTML = ""; return; }
+  el.innerHTML = `<p style="margin:10px 0 4px"><b>保存する前の確認</b>（値段は税込）</p>` + d.items.map((x, i) => `<div style="padding:6px 0;border-bottom:1px dashed var(--line)">
+      <div style="display:flex;gap:6px;align-items:center"><input class="t" data-pmn="${i}" value="${esc(x.name)}" placeholder="商品名" aria-label="商品名" style="flex:1"><input class="t" data-pmp="${i}" value="${x.price || ""}" inputmode="decimal" placeholder="税込" aria-label="税込の値段" style="width:6em;flex:none;text-align:right"><button class="btn sm" data-pmx="${i}" aria-label="この行を消す">✕</button></div>
+      ${x.excl ? `<div class="muted" style="font-size:12px;margin-top:3px">税抜 ${yen(x.excl)}${x.calc ? `　→　税込は <select data-pmr="${i}" aria-label="税率"><option value="8"${x.rate === 8 ? " selected" : ""}>8%</option><option value="10"${x.rate === 10 ? " selected" : ""}>10%</option></select> で計算しました` : ""}</div>` : ""}</div>`).join("") +
+    `<div class="row" style="margin-top:8px"><button class="btn sm" id="pmAdd">＋ 行を足す</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn main" id="pmSave">保存する</button><button class="btn" id="pmCancel">やめる</button></div>`;
+  $("pmAdd").onclick = () => { d.items.push({ name: "", price: 0 }); renderPmDraft(); el.querySelector(`[data-pmn="${d.items.length - 1}"]`).focus(); };
+  $("pmCancel").onclick = e => {
+    if (d.items.some(x => x.name || x.price) && !e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = d.id ? "もう一度押すと、直すのをやめます" : "もう一度押すと捨てます"; return; }
+    pmDraft = null; renderPmDraft(); $("pmStatus").innerHTML = "";
+  };
+  $("pmSave").onclick = savePmDraft;
+}
+$("pmDraft").addEventListener("input", e => {
+  const t = e.target.dataset; if (!pmDraft) return;
+  if (t.pmn !== undefined) pmDraft.items[+t.pmn].name = e.target.value;
+  if (t.pmp !== undefined) { const x = pmDraft.items[+t.pmp]; x.price = memoYen(e.target.value); delete x.calc; }
+});
+$("pmDraft").addEventListener("change", e => {
+  const i = e.target.dataset.pmr; if (i === undefined || !pmDraft) return;
+  const x = pmDraft.items[+i]; x.rate = Number(e.target.value) === 10 ? 10 : 8; x.price = withTax(x.excl, x.rate); renderPmDraft();
+});
+$("pmDraft").addEventListener("click", e => {
+  const b = e.target.closest("[data-pmx]"); if (!b || !pmDraft) return;
+  pmDraft.items.splice(+b.dataset.pmx, 1); renderPmDraft();
+});
+function savePmDraft() {
+  const d = pmDraft; if (!d) return;
+  if (pmBusy) { toast("写真を読み終わるまで待ってください"); return; }
+  const town = $("pmTown").value.trim(), store = $("pmStore").value.trim(), date = $("pmDate").value || todayStr();
+  if (!store) { toast("店の名前を入れてください"); $("pmStore").focus(); return; }
+  const rows = d.items.filter(x => x.name.trim() || x.price);
+  if (!rows.length) { toast("商品を1つ以上入れてください"); return; }
+  if (rows.some(x => !x.name.trim() || !x.price)) { toast("商品名か値段が空の行があります"); return; }
+  const items = rows.map(x => ({ ...x, name: x.name.trim().slice(0, 60) }));
+  const L = priceMemos(), old = d.id && L.find(x => x.id === d.id);
+  const same = !old && L.find(x => x.town === town && x.store === store && x.date === date); // 同じ日の同じ店は、1つにまとめる
+  if (old) Object.assign(old, { town, store, date, items });
+  else if (same) same.items = (same.items || []).concat(items);
+  else L.push({ id: uid(), town, store, date, items });
+  pmDraft = null; save(); renderPmDraft(); renderPrices(); $("pmStatus").innerHTML = "";
+  toast(`${items.length}品の値段を${old ? "直しました" : "ためました"}`);
+}
+$("pmHand").onclick = () => {
+  if (!pmDraft) pmDraft = { id: null, items: [] };
+  pmDraft.items.push({ name: "", price: 0 }); renderPmDraft();
+  $("pmDraft").querySelector(`[data-pmn="${pmDraft.items.length - 1}"]`).focus();
 };
+async function readPriceTags(blob) {
+  const prompt = `添付の画像は、店の値札・棚の表示・チラシ・商品ページなど、商品名と値段が載っているものです。載っている商品と値段を読み取ってください。
+ルール:
+- name は「何の商品か」が分かる日本語にする。内容量・規格・「100gあたり」「2点で」などの単位、「会員価格」などの条件があれば、かっこで名前に入れる（例: 「牛乳 1000ml」「豚こま切れ（100gあたり）」）。
+- price_incl は税込の値段（円の数字）。税込が書かれていなければ null。
+- price_excl は税抜（本体価格）の値段。書かれていなければ null。
+- 税込か税抜か書かれていない値段は、税込として price_incl に入れる。
+- rate は消費税率。飲食料品（酒類を除く）は 8、それ以外は 10。
+- 値段が読めない商品や、数字に自信がないものは入れない。推測で作らない。
+- 商品と値段が1つも読めないときは {"error":"理由"} だけを返す。
+次のJSONだけを返してください:
+{"items":[{"name":"牛乳 1000ml","price_incl":213,"price_excl":198,"rate":8}]}`;
+  const res = await sample.json(prompt, { images: [blob] });
+  if (!res || res.error) throw { code: "refused", message: res && res.error };
+  const items = (Array.isArray(res.items) ? res.items : []).map(memoItem).filter(x => x.name && x.price);
+  if (!items.length) throw { code: "refused", message: "商品と値段が見つかりませんでした" };
+  return items;
+}
+async function onPriceFiles(files) {
+  const fs = files.filter(isImg); if (!fs.length) return;
+  const st = $("pmStatus");
+  if (pmBusy) { toast("前の写真を読み終わるまで待ってください"); return; }
+  if (!sample) {
+    st.innerHTML = `<p class="err">${esc(ERR.no_key || "この画面ではAIが使えません。")}「✍ 手で入れる」は使えます。</p>`; return;
+  }
+  pmBusy = true;
+  const errs = [];
+  for (let i = 0; i < fs.length; i++) {
+    st.innerHTML = `<p class="muted">⏳ 写真を読んでいます…（${i + 1}/${fs.length}枚目）</p>`;
+    try {
+      const im = await loadImage(fs[i]), items = await readPriceTags(await shrink(im, 2000, .85).toBlob());
+      pmDraft = pmDraft || { id: null, items: [] };
+      pmDraft.items.push(...items); renderPmDraft();
+    } catch (e) {
+      errs.push(`${fs.length > 1 ? `${i + 1}枚目：` : ""}${e && e.message === OPEN_ERR ? OPEN_ERR : e && e.code === "refused" && e.message ? "読み取れませんでした（" + e.message + "）" : e && e.code && (ERR[e.code] || limitText(e)) ? errMsg(e) : "うまく読み取れませんでした。値札を大きく、明るい所で撮り直してください。"}`);
+    }
+  }
+  pmBusy = false;
+  st.innerHTML = errs.map(x => `<p class="err">${esc(x)}</p>`).join("") + (pmDraft && pmDraft.items.length ? `<p class="note">読み間違いがあるかもしれないので、値段を確かめてから「保存する」を押してください。</p>` : "");
+}
+["pmCam", "pmPic"].forEach(id => { $(id).onchange = async e => { const fs = [...e.target.files]; e.target.value = ""; await onPriceFiles(fs); }; });
 $("delMonthImgs").onclick = e => {
   const list = monthEntries().filter(x => x.hasImg); if (!list.length) { toast("この月の画像はありません"); return; }
   if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = `もう一度押すと${list.length}枚消えます`; return; }
@@ -3621,6 +3786,8 @@ function cleanState(raw) {
   F.fixed = arr(F.fixed).filter(f => f && okId(f.id) && f.name && okYm(f.start)).map(f => ({ ...f, name: String(f.name), amount: yenN(f.amount), day: Math.min(31, Math.max(1, yenN(f.day))), cat: String(f.cat || UNSET) }));
   F.loans = arr(F.loans).filter(l => l && okId(l.id) && okDate(l.date) && LOAN_SIGN[l.type]).map(l => ({ ...l, who: String(l.who || ""), memo: String(l.memo || ""), amount: yenN(l.amount) }));
   F.banks = arr(F.banks).filter(b => b && okId(b.id)).map(b => ({ ...b, name: String(b.name || "通帳"), rows: arr(b.rows).filter(r => r && okId(r.id) && okDate(r.date)) }));
+  F.prices = arr(F.prices).filter(m => m && okId(m.id) && okDate(m.date) && Array.isArray(m.items)).map(m => ({ id: m.id, date: m.date, town: String(m.town || ""), store: String(m.store || ""),
+    items: m.items.filter(x => x && x.name).map(x => ({ name: String(x.name), price: yenN(x.price), ...(x.excl ? { excl: yenN(x.excl), rate: Number(x.rate) === 10 ? 10 : 8 } : {}), ...(x.calc ? { calc: true } : {}) })) }));
   F.income = obj(F.income);
   // 以前の版のファイルは、通帳の給与が「給与」の欄に足されているので取り除く（migrateBank と同じ）
   if (!F.bankMig) F.banks.forEach(b => b.rows.forEach(r => { const x = r.income && r.in && F.income[r.date.slice(0, 7)]; if (x) x.salary = Math.max(0, (x.salary || 0) - r.in); }));
@@ -3630,7 +3797,7 @@ const entryKey = e => JSON.stringify([e.date, e.store || "", e.pay || "", e.memo
   e.bag && e.bag.has ? Number(e.bag.price) || 0 : -1, Number(e.tax && e.tax.amount) || 0, !(e.tax && e.tax.incl === false)]);
 function mergePlan(rawF) {
   const S = state, F = cleanState(rawF), own = new Map(S.entries.map(e => [e.id, e])), fIds = new Set(F.entries.map(e => e.id));
-  const P = { F, adds: [], same: 0, changed: [], similar: [], fixed: [], loans: [], banks: [], rows: [], income: [], incomeDiff: [], done: {}, pending: arr(F.pending).length };
+  const P = { F, adds: [], same: 0, changed: [], similar: [], fixed: [], loans: [], banks: [], rows: [], income: [], incomeDiff: [], done: {}, pending: arr(F.pending).length, prices: F.prices.filter(m => !arr(S.prices).some(x => x.id === m.id)) };
   // 固定費：同じ番号か同じ名前なら同じものとみなす
   const fixedMap = {};
   F.fixed.forEach(f => { const o = arr(S.fixed).find(x => x.id === f.id) || arr(S.fixed).find(x => sameName(x.name, f.name)); fixedMap[f.id] = o ? o.id : f.id; if (!o && !P.fixed.some(x => sameName(x.name, f.name))) P.fixed.push(f); });
@@ -3662,7 +3829,7 @@ function mergePlan(rawF) {
     const dup = S.entries.find(x => !fIds.has(x.id) && !used.has(x.id) && !x.bank && !x.fixed && x.date === e.date && Math.abs(entrySum(x) - entrySum(e)) < 1 && (!st || !x.store || normName(x.store).slice(0, 4) === st));
     if (dup) { used.add(dup.id); P.similar.push({ own: dup, inc: e }); } else P.adds.push(e);
   });
-  F.loans.forEach(l => { if (!arr(S.loans).some(x => x.id === l.id || (x.who === l.who && x.type === l.type && x.amount === l.amount && x.date === l.date))) P.loans.push(l); });
+  F.loans.forEach(l => { if (!arr(S.loans).some(x => x.id === l.id || (x.who === l.who && x.type === l.type && x.amount === l.amount && x.date === l.date && (x.ref || "") === (l.ref || "")))) P.loans.push(l); });
   // 収入：今の端末で空いている所だけ入れる。両方に金額があって違うときは選ぶ
   Object.entries(F.income).forEach(([ym, x]) => {
     if (!okYm(ym) || !x || typeof x !== "object") return;
@@ -3688,6 +3855,7 @@ async function applyMerge(P, images, pick) {
   S.fixed = arr(S.fixed); S.fixedDone = { ...P.done, ...obj(S.fixedDone) };
   const addFixed = P.fixed.filter((_, i) => pick.fix.has(i)); S.fixed.push(...addFixed);
   S.loans = arr(S.loans).concat(P.loans);
+  S.prices = arr(S.prices).concat(P.prices);
   S.banks = arr(S.banks).concat(P.banks);
   P.banks.forEach(b => Object.entries(obj(F.bankOff)).forEach(([k, v]) => { if (k.startsWith(b.id + "|")) { S.bankOff = S.bankOff || {}; if (!(k in S.bankOff)) S.bankOff[k] = v; } }));
   P.rows.forEach(({ bank, row }) => { const b = S.banks.find(x => x.id === bank); if (b) (b.rows = b.rows || []).push(row); });
@@ -3711,7 +3879,7 @@ function showMerge(j) {
   const line = e => `${e.date.slice(0, 4)}/${md(e.date)} ${esc(e.store || "（店名なし）")} ${yen(entrySum(e))}`;
   const box = (g, i, on, t) => `<label class="mgr"><input type="checkbox" data-mg="${g}" data-i="${i}"${on ? " checked" : ""}><span>${t}</span></label>`;
   const part = (t, note, rows) => rows.length ? `<details class="mgd"${rows.length <= 10 ? " open" : ""}><summary><b>${t}：${rows.length}件</b></summary><p class="muted" style="margin:2px 0;font-size:12px">${note}</p>${rows.join("")}</details>` : "";
-  const other = [P.loans.length && `貸し借り${P.loans.length}件`, P.banks.length && `通帳${P.banks.length}口座`, P.rows.length && `通帳の行${P.rows.length}行`, P.income.length && `収入${P.income.length}か所`].filter(Boolean);
+  const other = [P.loans.length && `貸し借り${P.loans.length}件`, P.banks.length && `通帳${P.banks.length}口座`, P.rows.length && `通帳の行${P.rows.length}行`, P.prices.length && `値段メモ${P.prices.length}件`, P.income.length && `収入${P.income.length}か所`].filter(Boolean);
   const yms = [...new Set(P.adds.map(e => e.date.slice(0, 7)))].sort();
   el.innerHTML = `<div class="note" style="margin-top:8px"><b>足し合わせる前の確認</b>（まだ何も変わっていません）
     <p style="margin:6px 0"><b>追加する記録：${P.adds.length}件</b>${yms.length ? `（${yms.map(y => `${y.slice(0, 4)}年${+y.slice(5)}月`).join("・")}）` : ""}<br>もう入っている記録：${P.same}件（入れません）${other.length ? `<br>ほかに追加：${other.join("・")}` : ""}</p>
@@ -3759,7 +3927,7 @@ $("bkIn").onchange = async e => {
       if (jobsRunning) { toast("レシートの読み取りが終わってからにしてください"); return; }
       if ((state.entries.length || (state.pending || []).length) && !$("bkGo").dataset.sure) { $("bkGo").dataset.sure = 1; $("bkGo").textContent = "もう一度押すと、この端末の記録を消して入れ替えます"; return; }
       await store.delImgs([...state.entries.map(x => x.id), ...(state.pending || []).flatMap(x => ["p-" + x.pid, ...(x.oid ? ["o-" + x.oid] : [])])]);
-      state = Object.assign({ dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, jobs: [], pending: [], jobTotal: 0 }, j.state);
+      state = Object.assign({ dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, prices: [], jobs: [], pending: [], jobTotal: 0 }, j.state);
       for (const [id, u] of Object.entries(j.images || {})) { try { await store.putImg(id, dataUrlToBlob(u)); } catch (_) {} }
       state.entries.forEach(x => { if (x.hasImg && !(j.images || {})[x.id]) x.hasImg = false; });
       migrateBank(); applyFixed(); save(); pendingBk = null; render();
@@ -3812,6 +3980,26 @@ const LOAN_TYPES = {
 };
 const loanBal = () => { const b = {}; (state.loans || []).forEach(l => { b[l.who] = (b[l.who] || 0) + LOAN_TYPES[l.type].sign * l.amount; }); return b; };
 const signYen = v => (v < 0 ? "−" : v > 0 ? "+" : "") + yen(Math.abs(v));
+// 貸した・借りた1件ごとの残り。返した記録に ref があれば、その1件に当てる。
+// ref がない記録（前の版の「全部精算した」や、どの分か指定しなかったもの）は、金額がちょうど残り全部なら全部に、ちがえば古い順に当てる
+function loanItems(who) {
+  const L = (state.loans || []).filter(l => l.who === who), byDate = (a, b) => a.date.localeCompare(b.date);
+  const items = L.filter(l => l.type === "lend" || l.type === "borrow").sort(byDate).map(l => ({ l, left: l.amount, got: [] }));
+  const give = (x, r, n) => { if (n > 0) { x.left -= n; x.got.push({ date: r.date, amount: n, int: r.int || 0 }); } };
+  const target = r => r.type === "back" ? "lend" : "borrow";
+  const rest = L.filter(l => l.type === "back" || l.type === "repay").sort(byDate).filter(r => {
+    const x = r.ref && items.find(i => i.l.id === r.ref && i.l.type === target(r));
+    if (!x) return true;
+    give(x, r, Math.min(x.left, r.amount)); return false;
+  });
+  rest.forEach(r => {
+    const old = items.filter(x => x.left > 0 && x.l.date <= r.date), net = old.reduce((a, x) => a + LOAN_TYPES[x.l.type].sign * x.left, 0);
+    if (net && r.amount === Math.abs(net) && (net > 0) === (r.type === "back")) { old.forEach(x => give(x, r, x.left)); return; }
+    let n = r.amount;
+    items.forEach(x => { if (x.l.type !== target(r)) return; const m = Math.min(x.left, n); give(x, r, m); n -= Math.max(0, m); });
+  });
+  return items;
+}
 function renderLoans() {
   const b = loanBal(), people = Object.keys(b).sort((x, y) => Math.abs(b[y]) - Math.abs(b[x]));
   const get = people.reduce((a, k) => a + Math.max(0, b[k]), 0), pay = people.reduce((a, k) => a + Math.max(0, -b[k]), 0);
@@ -3819,8 +4007,8 @@ function renderLoans() {
   $("lnSum").style.color = get - pay < 0 ? "var(--warn)" : "";
   $("lnSub").textContent = `受け取る予定 ${yen(get)}・払う予定 ${yen(pay)}`;
   $("lnList").innerHTML = people.map(k => {
-    const v = b[k];
-    return `<div class="entry" data-who="${esc(k)}" style="align-items:center"><div class="ph" style="height:40px">${v > 0 ? "📥" : v < 0 ? "📤" : "✅"}</div><div class="b"><div class="s">${esc(k)}</div><div class="muted">${v > 0 ? "あなたが受け取る" : v < 0 ? "あなたが払う" : "精算ずみ"}・${(state.loans || []).filter(l => l.who === k).length}件</div></div><div class="a" style="${v < 0 ? "color:var(--warn)" : ""}">${signYen(v)}</div></div>`;
+    const v = b[k], open = loanItems(k).filter(x => x.left > 0).length;
+    return `<div class="entry" data-who="${esc(k)}" style="align-items:center"><div class="ph" style="height:40px">${v > 0 ? "📥" : v < 0 ? "📤" : open ? "🔁" : "✅"}</div><div class="b"><div class="s">${esc(k)}</div><div class="muted">${v > 0 ? "あなたが受け取る" : v < 0 ? "あなたが払う" : open ? "差し引き0" : "精算ずみ"}・${open ? `残り${open}件` : `${(state.loans || []).filter(l => l.who === k).length}件`}</div></div><div class="a" style="${v < 0 ? "color:var(--warn)" : ""}">${signYen(v)}</div></div>`;
   }).join("") || `<p class="muted" style="margin:6px 0 0">まだ記録がありません。</p>`;
 }
 function openLoanForm(who, edit) {
@@ -3833,40 +4021,200 @@ function openLoanForm(who, edit) {
     <select class="t" id="lnType">${Object.entries(LOAN_TYPES).map(([k, t]) => `<option value="${k}"${k === l.type ? " selected" : ""}>${t.label}（${t.sign > 0 ? "＋" : "−"}）</option>`).join("")}</select>
     <div class="grid2"><div><label class="f">金額</label><input class="t" id="lnAmt" inputmode="numeric" value="${l.amount || ""}" placeholder="円" style="text-align:right"></div>
       <div><label class="f">日付</label><input class="t" type="date" id="lnDate" value="${esc(l.date)}"></div></div>
+    <div id="lnRefBox"><label class="f">どの分？</label><select class="t" id="lnRef"></select></div>
     <label class="f">メモ</label><input class="t" id="lnMemo" value="${esc(l.memo || "")}" placeholder="例：飲み会の立て替え">
     <div class="row" style="justify-content:space-between;margin-top:12px">
       <div class="row">${edit ? `<button class="btn warn" id="lnDel">消す</button>` : ""}<button class="btn" id="lnCancel">やめる</button></div>
       <button class="btn main" id="lnSave">記録する</button></div>`);
+  const fillRef = () => {
+    const t = $("lnType").value, ret = t === "back" || t === "repay", cur = $("lnRef").value || l.ref || "";
+    $("lnRefBox").classList.toggle("hidden", !ret);
+    const items = ret ? loanItems($("lnWho").value.trim()).filter(x => x.l.type === (t === "back" ? "lend" : "borrow") && (x.left > 0 || x.l.id === cur)) : [];
+    $("lnRef").innerHTML = `<option value="">指定しない（古い順に当てる）</option>` + items.map(x => `<option value="${esc(x.l.id)}">${md(x.l.date)} ${yen(x.l.amount)}${x.l.memo ? "・" + esc(x.l.memo) : ""}${x.left && x.left < x.l.amount ? `（残り${yen(x.left)}）` : ""}</option>`).join("");
+    $("lnRef").value = items.some(x => x.l.id === cur) ? cur : "";
+  };
+  $("lnType").onchange = fillRef; $("lnWho").onchange = fillRef; fillRef();
   $("lnCancel").onclick = () => who && !edit ? showLoanPerson(who) : closePanel();
   if (edit) $("lnDel").onclick = () => {
-    if (!$("lnDel").dataset.sure) { $("lnDel").dataset.sure = 1; $("lnDel").textContent = "もう一度押すと消えます"; return; }
-    state.loans = state.loans.filter(x => x.id !== edit.id); save(); render(); showLoanPerson(edit.who);
+    const linked = state.loans.filter(x => x.ref === edit.id).length;
+    if (!$("lnDel").dataset.sure) { $("lnDel").dataset.sure = 1; $("lnDel").textContent = linked ? `もう一度押すと、返した記録${linked}件も消えます` : "もう一度押すと消えます"; return; }
+    state.loans = state.loans.filter(x => x.id !== edit.id && x.ref !== edit.id); save(); render(); showLoanPerson(edit.who);
   };
   $("lnSave").onclick = () => {
     const w = $("lnWho").value.trim(), amount = Math.round(Number($("lnAmt").value.replace(/[^\d]/g, "")) || 0);
     if (!w || !amount) { toast("相手と金額を入れてください"); return; }
     const rec = { id: edit ? edit.id : uid(), who: w, type: $("lnType").value, amount, date: $("lnDate").value || todayStr(), memo: $("lnMemo").value.trim() };
-    state.loans = (state.loans || []).filter(x => x.id !== rec.id).concat(rec); save(); render(); showLoanPerson(w);
+    if ((rec.type === "back" || rec.type === "repay") && $("lnRef").value) rec.ref = $("lnRef").value;
+    if (edit) {
+      if (rec.type === "lend" || rec.type === "borrow") { if (edit.plan) rec.plan = edit.plan; if (edit.planLog) rec.planLog = edit.planLog; }
+      else if (edit.int) rec.int = edit.int;
+    }
+    state.loans = (state.loans || []).filter(x => x.id !== rec.id).concat(rec);
+    state.loans.forEach(x => { if (x.ref === rec.id) x.who = w; }); // 相手の名前を直したら、返した記録も同じ相手にする
+    save(); render(); showLoanPerson(w);
     toast("記録しました");
   };
 }
-function showLoanPerson(who) {
+// ===== 返し方の予定（返済開始日・回数か毎回の額・利息）。貸した・借りた1件ごとに plan を持つ =====
+const EVERY = { m: { label: "毎月", months: 1, year: 12 }, m2: { label: "2か月ごと", months: 2, year: 6 }, w: { label: "毎週", days: 7, year: 365 / 7 } };
+const loanDate = d => `${+d.slice(0, 4)}年${+d.slice(5, 7)}月${+d.slice(8, 10)}日`;
+// start から k 回目の日。月ごとは、同じ日がない月は月末にする
+function stepDate(start, every, k) {
+  const [y, m, d] = start.split("-").map(Number), e = EVERY[every] || EVERY.m;
+  const t = e.days ? new Date(y, m - 1, d + e.days * k) : new Date(y, m - 1 + e.months * k, 1);
+  const day = e.days ? t.getDate() : Math.min(d, new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate());
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(day)}`;
+}
+// 元金 base を n回、毎回 per円で返すときの、1回あたりの利率を逆算する（元利均等）。返しきれないときや、大きすぎるときは null
+function solveRate(base, per, n) {
+  if (per * n < base) return null;
+  const pay = i => i ? base * i / (1 - Math.pow(1 + i, -n)) : base / n;
+  let lo = 0, hi = 10;
+  if (pay(hi) < per) return null;
+  for (let k = 0; k < 80; k++) { const mid = (lo + hi) / 2; if (pay(mid) < per) lo = mid; else hi = mid; }
+  return per * n === base ? 0 : (lo + hi) / 2;
+}
+// 予定の表。利息は1回ごとに「残りの元金 × 年利 ÷ 1年の回数」（1円より下は切り捨て）
+function loanSchedule(pl) {
+  if (!pl) return null;
+  const base = Math.round(Number(pl.base) || 0), e = EVERY[pl.every] || EVERY.m, rev = pl.by === "reverse";
+  let i = Math.max(0, Number(pl.rate) || 0) / 100 / e.year;
+  if (base <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(pl.start || "")) return null;
+  let n = 0, fixed = 0, prin = 0;
+  if (rev) {
+    n = Math.round(Number(pl.count) || 0); fixed = Math.round(Number(pl.per) || 0); if (n < 1 || n > 600 || fixed <= 0) return null;
+    i = solveRate(base, fixed, n); if (i === null) return { never: true, short: fixed * n < base };
+  } else if (pl.by === "amount") {
+    const per = Math.round(Number(pl.per) || 0); if (per <= 0) return null;
+    if (pl.method === "principal") prin = per; else { fixed = per; if (per <= Math.floor(base * i)) return { never: true }; }
+  } else {
+    n = Math.round(Number(pl.count) || 0); if (n < 1 || n > 600) return null;
+    if (pl.method === "principal") prin = Math.ceil(base / n); else fixed = i ? Math.ceil(base * i / (1 - Math.pow(1 + i, -n))) : Math.ceil(base / n);
+  }
+  const rows = []; let left = base, int = 0;
+  for (let k = 0; left > 0 && k < 600; k++) {
+    let it = Math.floor(left * i + 1e-9), pr = prin || fixed - it;
+    if (pr >= left || (n && k === n - 1)) pr = left;
+    if (rev && k === n - 1) it = Math.max(0, fixed - left); // 逆算のときは、支払いの合計が「毎回の額×回数」に合うようにする
+    left -= pr; int += it; rows.push({ date: stepDate(pl.start, pl.every, k), p: pr, int: it, pay: pr + it, left });
+  }
+  return left > 0 ? { never: true } : { rows, end: rows[rows.length - 1].date, int, total: base + int, rate: Math.round(i * e.year * 10000) / 100 };
+}
+// 予定の中で、次に返す回（実際に返した元金の分だけ進む）
+function nextDue(x) {
+  const S = loanSchedule(x.l.plan); if (!S || S.never) return null;
+  const paid = Math.max(0, Math.round(x.l.plan.base) - x.left); let cum = 0;
+  for (let k = 0; k < S.rows.length; k++) {
+    const r = S.rows[k]; cum += r.p;
+    if (cum > paid) return { S, k, date: r.date, p: Math.min(x.left, cum - paid), int: cum - paid === r.p ? r.int : 0 };
+  }
+  return null;
+}
+const planText = pl => `${(EVERY[pl.every] || EVERY.m).label}・${pl.by === "amount" ? `${pl.method === "principal" ? "元金" : ""}${yen(pl.per)}ずつ` : pl.by === "reverse" ? `${yen(pl.per)}を${pl.count}回` : `${pl.count}回`}・${Number(pl.rate) ? `年${pl.by === "reverse" ? "約" : ""}${pl.rate}%（${pl.method === "principal" ? "元金均等" : "元利均等"}）` : "利息なし"}`;
+// 利息制限法の上限（年）。元の金額で決まる
+const rateLimit = amount => amount < 100000 ? 20 : amount < 1000000 ? 18 : 15;
+function openPlanForm(who, id) {
+  const x = loanItems(who).find(i => i.l.id === id); if (!x) return;
+  const old = x.l.plan, due = old ? nextDue(x) : null, log = x.l.planLog || [];
+  const pl = old || { every: "m", by: "count", count: 12, per: "", rate: 0, method: "annuity", start: stepDate(todayStr(), "m", 1) };
+  const opt = (v, cur, t) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`;
+  openPanel(`<h2>📅 返し方の予定</h2>
+    <p class="muted" style="margin-top:0">${esc(who)}・${LOAN_TYPES[x.l.type].label} ${yen(x.l.amount)}（${loanDate(x.l.date)}${x.l.memo ? "・" + esc(x.l.memo) : ""}）<br>残りの元金 <b>${yen(x.left)}</b> を、これから返す予定を決めます。</p>
+    <div class="grid2"><div><label class="f">返済を始める日</label><input class="t" type="date" id="plStart" value="${esc(due ? due.date : pl.start)}"></div>
+      <div><label class="f">間隔</label><select class="t" id="plEvery">${Object.entries(EVERY).map(([k, e]) => opt(k, pl.every, e.label)).join("")}</select></div></div>
+    <div class="grid2"><div><label class="f">決め方</label><select class="t" id="plBy">${opt("count", pl.by, "回数で決める")}${opt("amount", pl.by, "毎回の額で決める")}${opt("reverse", pl.by, "利息を逆算する")}</select></div>
+      <div id="plCountBox"><label class="f">分割の回数</label><input class="t" id="plCount" inputmode="numeric" value="${old && old.by !== "amount" && due ? due.S.rows.length - due.k : pl.count || 12}"></div>
+      <div id="plPerBox"><label class="f">毎回の額（円）</label><input class="t" id="plPer" inputmode="numeric" value="${pl.per || ""}" placeholder="例：10000"></div></div>
+    <p class="muted hidden" id="plRevHelp" style="margin:6px 0 0;font-size:13px">「毎回の額」と「分割の回数」を入れると、利息の合計と年利を出します。</p>
+    <div id="plRateBox"><label class="f">利息（年利 %）</label><input class="t" id="plRate" inputmode="decimal" value="${pl.rate || 0}"></div>
+      <div id="plMethodBox"><label class="f">利息の返し方</label><select class="t" id="plMethod">${opt("annuity", pl.method, "毎回の支払いを同じ額に（元利均等）")}${opt("principal", pl.method, "毎回の元金を同じ額に（元金均等）")}</select></div>
+    <div id="plView"></div>
+    ${log.length ? `<details class="mgd"><summary><b>変更の履歴</b>（${log.length}回）</summary>${log.slice().reverse().map(h => `<div style="border-top:1px dashed var(--line);padding:6px 0;font-size:13px"><b>${loanDate(h.at)}に変更</b>
+      ${[["開始日", t => loanDate(t.start)], ["完済予定日", t => loanDate(t.end)], ["返し方", t => planText(t)], ["残りの元金", t => yen(t.base)]].map(([n, f]) => { const a = h.before ? f(h.before) : "なし", b = h.after ? f(h.after) : "なし"; return a === b ? "" : `<br>${n}：${esc(a)} → <b>${esc(b)}</b>`; }).join("")}</div>`).join("")}</details>` : ""}
+    <div class="row" style="justify-content:space-between;margin-top:12px">
+      <div class="row">${old ? `<button class="btn warn" id="plDel">予定を消す</button>` : ""}<button class="btn" id="plCancel">やめる</button></div>
+      <button class="btn main" id="plSave">この予定にする</button></div>`);
+  const num = v => Number(String(v).normalize("NFKC").replace(/[^\d.]/g, "")) || 0;
+  const read = () => ({ base: x.left, start: $("plStart").value, every: $("plEvery").value, by: $("plBy").value, count: Math.round(num($("plCount").value)), per: Math.round(num($("plPer").value)), rate: num($("plRate").value), method: $("plMethod").value });
+  // 逆算のときは、出した年利を予定に入れて保存する
+  const settle = c => { const S = loanSchedule(c); if (c.by === "reverse" && S && !S.never) { c.rate = S.rate; c.method = "annuity"; } return S; };
+  const view = () => {
+    const c = read(), S = settle(c), lim = rateLimit(x.l.amount), rev = c.by === "reverse";
+    $("plCountBox").classList.toggle("hidden", c.by === "amount"); $("plPerBox").classList.toggle("hidden", c.by === "count");
+    $("plRateBox").classList.toggle("hidden", rev); $("plRevHelp").classList.toggle("hidden", !rev);
+    $("plMethodBox").classList.toggle("hidden", rev || !c.rate);
+    const warn = c.rate > lim ? `<p class="err">年${c.rate}%は、利息制限法の上限（この金額なら年${lim}%）を超えています。超えた分の利息は無効になります。</p>` : "";
+    $("plSave").disabled = !S || S.never;
+    $("plView").innerHTML = warn + (!S ? `<p class="muted">開始日と、${rev ? "毎回の額と回数の両方" : "回数（600回まで）か毎回の額"}を入れてください。</p>` : S.never && rev ? `<p class="err">${S.short ? `毎回の額×回数が、残りの元金 ${yen(x.left)} に足りません。` : "利息が大きすぎて計算できません。"}額か回数を見直してください。</p>` : S.never ? `<p class="err">この額では利息を払いきれないか、600回を超えます。毎回の額か回数を見直してください。</p>` :
+      `<div class="note" style="margin-top:8px">${rev ? `年利　<b style="font-size:18px">約${S.rate}%</b><br>` : ""}完済予定日　<b style="font-size:18px">${loanDate(S.end)}</b><br>${S.rows.length}回・1回目 ${yen(S.rows[0].pay)}<br>利息の合計 <b>${yen(S.int)}</b>・支払いの合計 ${yen(S.total)}</div>
+      <details class="mgd"><summary><b>毎回の内訳</b></summary><div class="tablebox" style="max-height:260px"><table><thead><tr><th>回</th><th>日</th><th class="num">支払い</th><th class="num">うち利息</th><th class="num">残り</th></tr></thead><tbody>${S.rows.map((r, k) => `<tr><td>${k + 1}</td><td>${r.date.slice(2).replace(/-/g, "/")}</td><td class="num">${yen(r.pay)}</td><td class="num">${yen(r.int)}</td><td class="num">${yen(r.left)}</td></tr>`).join("")}</tbody></table></div></details>`);
+  };
+  ["plStart", "plEvery", "plBy", "plCount", "plPer", "plRate", "plMethod"].forEach(k => { $(k).oninput = view; $(k).onchange = view; });
+  view();
+  const snap = q => { const S = loanSchedule(q); return q && S && !S.never ? { ...q, end: S.end } : null; };
+  const commit = next => {
+    const l = state.loans.find(i => i.id === id); if (!l) return;
+    const before = snap(l.plan), after = snap(next);
+    // 何も変えずに保存したときは、予定も履歴もそのままにする
+    const same = before && after && ["every", "by", "method", "end", ...(after.by === "reverse" ? [] : ["rate"])].every(k => before[k] === after[k]) && (after.by === "count" || before.per === after.per);
+    if (!same) {
+      if (before) l.planLog = (l.planLog || []).concat({ at: todayStr(), before, after }); // 最初に決めたときは履歴を作らない
+      else if ((l.planLog || []).length) l.planLog = l.planLog.concat({ at: todayStr(), before: null, after });
+      if (next) l.plan = next; else delete l.plan;
+      save(); render();
+    }
+    showLoanPerson(who);
+  };
+  $("plCancel").onclick = () => showLoanPerson(who);
+  $("plSave").onclick = () => { const c = read(), S = settle(c); if (S && !S.never) commit(c); };
+  if (old) $("plDel").onclick = () => { if (!$("plDel").dataset.sure) { $("plDel").dataset.sure = 1; $("plDel").textContent = "もう一度押すと消えます"; return; } commit(null); };
+}
+function showLoanPerson(who, paying) {
   const list = (state.loans || []).filter(l => l.who === who).sort((a, b) => b.date.localeCompare(a.date));
   if (!list.length) { closePanel(); return; }
-  const v = loanBal()[who] || 0;
+  const v = loanBal()[who] || 0, items = loanItems(who), open = items.filter(x => x.left > 0), done = items.filter(x => x.left <= 0);
+  const word = t => t === "lend" ? "返してもらった" : "返した";
+  const head = (x, amt) => `<div class="entry" data-lid="${esc(x.l.id)}" style="border-top:0;padding-bottom:4px"><div class="b"><div class="s">${LOAN_TYPES[x.l.type].label}</div><div class="muted">${md(x.l.date)}${x.l.memo ? "・" + esc(x.l.memo) : ""}</div>${x.got.length ? `<div class="muted" style="font-size:12px">${yen(x.l.amount)}のうち、${x.got.map(g => `${md(g.date)}に${yen(g.amount)}${g.int ? `（ほかに利息${yen(g.int)}）` : ""}`).join("・")}を${word(x.l.type)}</div>` : ""}</div><div class="a">${signYen(LOAN_TYPES[x.l.type].sign * amt)}</div></div>`;
+  const planLine = x => {
+    const d = x.l.plan && nextDue(x); if (!d) return "";
+    return `<div style="font-size:13px;margin:0 0 6px">📅 ${esc(planText(x.l.plan))}<br>次は <b>${loanDate(d.date)}</b> に ${yen(d.p + d.int)}${d.int ? `（うち利息${yen(d.int)}）` : ""}${d.date < todayStr() ? ` <b style="color:var(--warn)">⚠ 予定日を過ぎています</b>` : ""}<br>完済予定日 <b>${loanDate(d.S.end)}</b></div>`;
+  };
   openPanel(`<h2>${esc(who)}</h2>
-    <p style="margin:0 0 8px">${v > 0 ? `あなたが <b>${yen(v)}</b> 受け取る予定` : v < 0 ? `あなたが <b style="color:var(--warn)">${yen(-v)}</b> 払う予定` : "✅ 精算ずみです"}</p>
-    ${list.map(l => `<div class="entry" data-lid="${l.id}"><div class="b"><div class="s">${LOAN_TYPES[l.type].label}</div><div class="muted">${md(l.date)}${l.memo ? "・" + esc(l.memo) : ""}</div></div><div class="a">${signYen(LOAN_TYPES[l.type].sign * l.amount)}</div></div>`).join("")}
+    <p style="margin:0 0 8px">${v > 0 ? `あなたが <b>${yen(v)}</b> 受け取る予定` : v < 0 ? `あなたが <b style="color:var(--warn)">${yen(-v)}</b> 払う予定` : open.length ? "受け取る分と払う分が、同じ金額です" : "✅ 精算ずみです"}</p>
+    ${open.length ? `<p style="margin:8px 0 0"><b>まだ残っている分</b>（${open.length}件）</p>` : ""}
+    ${open.map(x => `<div style="border-top:1px solid var(--line);padding-bottom:8px">${head(x, x.left)}${planLine(x)}
+      ${paying === x.l.id ? `<div class="note"><div class="grid2"><div><label class="f">${word(x.l.type)}${x.l.plan ? "元金" : "金額"}</label><input class="t" id="lpAmt" inputmode="numeric" value="${(x.l.plan && nextDue(x) || {}).p ?? x.left}" style="text-align:right"></div>
+        ${x.l.plan ? `<div><label class="f">利息（元金とは別）</label><input class="t" id="lpInt" inputmode="numeric" value="${(nextDue(x) || {}).int || 0}" style="text-align:right"></div>` : ""}
+        <div><label class="f">${word(x.l.type)}日</label><input class="t" type="date" id="lpDate" value="${todayStr()}"></div></div>
+        <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn sm" data-payno>やめる</button><button class="btn sm main" data-paygo="${esc(x.l.id)}">記録する</button></div></div>`
+      : `<div class="row" style="justify-content:flex-end"><button class="btn sm" data-plan="${esc(x.l.id)}">📅 返し方の予定</button><button class="btn sm" data-pay="${esc(x.l.id)}">✔ ${word(x.l.type)}</button></div>`}</div>`).join("")}
+    ${done.length ? `<details class="mgd"><summary><b>終わった分</b>（${done.length}件）</summary>${done.slice().reverse().map(x => head(x, x.l.amount)).join("")}</details>` : ""}
+    <details class="mgd"${items.length ? "" : " open"}><summary><b>すべての記録</b>（${list.length}件・押すと直せます）</summary>${list.map(l => `<div class="entry" data-lid="${esc(l.id)}"><div class="b"><div class="s">${LOAN_TYPES[l.type].label}</div><div class="muted">${md(l.date)}${l.memo ? "・" + esc(l.memo) : ""}${l.int ? `・利息${yen(l.int)}` : ""}</div></div><div class="a">${signYen(LOAN_TYPES[l.type].sign * l.amount)}</div></div>`).join("")}</details>
     <div class="row" style="justify-content:space-between;margin-top:12px">
-      <div class="row"><button class="btn" id="lpClose">閉じる</button>${v ? `<button class="btn" id="lpSettle">全部精算した</button>` : ""}</div>
+      <div class="row"><button class="btn" id="lpClose">閉じる</button>${v || open.length ? `<button class="btn" id="lpSettle">全部精算した</button>` : ""}</div>
       <button class="btn main" id="lpAdd">＋ 記録する</button></div>`);
   $("lpClose").onclick = closePanel;
   $("lpAdd").onclick = () => openLoanForm(who);
   if ($("lpSettle")) $("lpSettle").onclick = () => {
-    if (!$("lpSettle").dataset.sure) { $("lpSettle").dataset.sure = 1; $("lpSettle").textContent = `${yen(Math.abs(v))}を${v > 0 ? "返してもらった" : "返した"}ことにする`; return; }
-    state.loans.push({ id: uid(), who, type: v > 0 ? "back" : "repay", amount: Math.abs(v), date: todayStr(), memo: "精算" }); save(); render(); showLoanPerson(who);
+    if (!$("lpSettle").dataset.sure) { $("lpSettle").dataset.sure = 1; $("lpSettle").textContent = v ? `${yen(Math.abs(v))}を${v > 0 ? "返してもらった" : "返した"}ことにする` : "差し引きして、全部終わりにする"; return; }
+    let rest = v;
+    open.forEach(x => { rest -= LOAN_TYPES[x.l.type].sign * x.left; state.loans.push({ id: uid(), who, type: x.l.type === "lend" ? "back" : "repay", amount: x.left, date: todayStr(), memo: "精算", ref: x.l.id }); });
+    if (rest) state.loans.push({ id: uid(), who, type: rest > 0 ? "back" : "repay", amount: Math.abs(rest), date: todayStr(), memo: "精算" });
+    save(); render(); showLoanPerson(who);
   };
-  $("panel").querySelectorAll("[data-lid]").forEach(el => el.onclick = () => openLoanForm(who, state.loans.find(x => x.id === el.dataset.lid)));
+  const q = sel => $("panel").querySelectorAll(sel);
+  q("[data-plan]").forEach(el => el.onclick = () => openPlanForm(who, el.dataset.plan));
+  q("[data-pay]").forEach(el => el.onclick = () => showLoanPerson(who, el.dataset.pay));
+  q("[data-payno]").forEach(el => el.onclick = () => showLoanPerson(who));
+  q("[data-paygo]").forEach(el => el.onclick = () => {
+    const x = open.find(i => i.l.id === el.dataset.paygo), amount = Math.round(Number($("lpAmt").value.normalize("NFKC").replace(/[^\d]/g, "")) || 0);
+    const int = $("lpInt") ? Math.round(Number($("lpInt").value.normalize("NFKC").replace(/[^\d]/g, "")) || 0) : 0;
+    if (!amount && !int) { toast("金額を入れてください"); return; }
+    if (amount > x.left) { toast(`残りは${yen(x.left)}です。それより多い分は「＋ 記録する」で入れてください`); return; }
+    state.loans.push({ id: uid(), who, type: x.l.type === "lend" ? "back" : "repay", amount, date: $("lpDate").value || todayStr(), memo: x.l.memo || "", ref: x.l.id, ...(int ? { int } : {}) });
+    save(); render(); showLoanPerson(who); toast("記録しました");
+  });
+  q("[data-lid]").forEach(el => el.onclick = () => openLoanForm(who, state.loans.find(x => x.id === el.dataset.lid)));
 }
 $("lnAdd").onclick = () => openLoanForm();
 $("lnTable").onchange = e => { state.loanInTable = e.target.checked; save(); render(); toast(e.target.checked ? "家計簿の表に「貸し借り」を載せました" : "表から「貸し借り」を外しました"); };
@@ -4140,7 +4488,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 (async () => {
   const s = await store.get();
   if (store.locked()) { showLocked(); return; }
-  if (s && s.tpl && Array.isArray(s.entries)) state = Object.assign({ dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, jobs: [], pending: [], jobTotal: 0 }, s);
+  if (s && s.tpl && Array.isArray(s.entries)) state = Object.assign({ dict: {}, income: {}, fixed: [], fixedDone: {}, review: {}, loans: [], banks: [], bankDict: {}, wallet: null, prices: [], jobs: [], pending: [], jobTotal: 0 }, s);
   if (state.startYm === undefined) state.startYm = state.entries.length || (state.banks || []).length || Object.keys(state.income || {}).length ? null : todayStr().slice(0, 7);
   migrateBank(); applyFixed();
   render(); renderJobBar(); hideSplash(); refreshAI(); setTimeout(showIntro, 1900);
