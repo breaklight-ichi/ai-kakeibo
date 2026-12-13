@@ -601,7 +601,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 35</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 36</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2658,7 +2658,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "35";
+const APP_VER = "36";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2734,8 +2734,21 @@ const priceMemos = () => (state.prices = Array.isArray(state.prices) ? state.pri
 // 商品の「種類」（例：ペット・ドッグフード）。商品名にその言葉がなくても、探して比べられるようにする。
 // state.kinds は { 商品名: 種類 }（直した種類や、あとから付けた種類）。値段メモの品は、品そのものの kind も使う
 const kindMap = () => (state.kinds = state.kinds || {});
-const hasKind = x => Object.prototype.hasOwnProperty.call(kindMap(), normName(x.name)) || !!x.kind;
-const kindOf = x => { const K = kindMap(), k = normName(x.name); return Object.prototype.hasOwnProperty.call(K, k) ? K[k] : x.kind || ""; };
+// 燃料は、AIの分け方にたよらず、商品名などから決める（「その他」だけになって、ガソリンで探せなくなるのを防ぐ）
+const fuelKind = x => {
+  const names = [x.name, x.raw].map(normName), all = names.join(" ");
+  if (/添加|携行|洗浄|洗車|ストーブ|ポンプ|タイヤ|車検/.test(all)) return "";
+  if (/灯油/.test(all)) return "その他・灯油";
+  if (/軽油/.test(all)) return "その他・軽油";
+  return /ガソリン|ハイオク|給油/.test(all) || names.some(n => /^レギュラー($|[\d(]|l|リットル)/.test(n)) || /^ガソリン(代|費)?$/.test(x.cat || "") ? "その他・ガソリン" : "";
+};
+const mapped = x => Object.prototype.hasOwnProperty.call(kindMap(), normName(x.name));
+const kindOf = x => {
+  const k = mapped(x) ? kindMap()[normName(x.name)] : x.kind || "", f = fuelKind(x);
+  return f && (!k || !k.includes("・") || k.includes("燃料")) ? f : k; // 自分で決めた「大きな分け方・呼び名」は、そのまま
+};
+// 種類が付いているか。呼び名のない「その他」は、まだ付いていないとみなす（"" は商品ではないと分かった品）
+const hasKind = x => { const k = kindOf(x); return k ? k !== "その他" : mapped(x); };
 // 検索用にそろえる（ひらがな→カタカナ、「ドックフード」→「ドッグフード」）
 const findKey = t => normName(t).replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96)).replace(/ドック(?=フード)/g, "ドッグ");
 // 種類を付ける対象（固定費や通帳の引き落としは送らない）
@@ -2784,7 +2797,7 @@ function renderKinds() {
   if (!kindBusy) $("kdFill").innerHTML = rest ? `<p style="margin:8px 0 0"><button class="btn sm main" id="kdGo">🏷 種類を付ける（まだの品 ${rest}）</button><br><span class="muted" style="font-size:12px">商品名の一覧をAIに送って、種類を付けます（1回で300品まで）。</span></p>` : "";
   if ($("kdGo")) $("kdGo").onclick = fillKinds;
 }
-const KIND_RULE = `種類は「大きな分け方・一般的な呼び名」の形で書く。大きな分け方は 食品・飲料・ペット・日用品・医薬品・衣類・その他 のどれか。呼び名はメーカー名や商品名ではなく、店の売り場で使う言葉にする（例: 食品・アイス、食品・ガム、食品・食パン、食品・卵、飲料・牛乳、ペット・ドッグフード、ペット・キャットフード、ペット・猫砂、日用品・洗剤、日用品・トイレットペーパー）。同じ種類の品には、必ず同じ言葉を使う。`;
+const KIND_RULE = `種類は「大きな分け方・一般的な呼び名」の形で書く。大きな分け方は 食品・飲料・ペット・日用品・医薬品・衣類・その他 のどれか。呼び名はメーカー名や商品名ではなく、店の売り場で使う言葉にする（例: 食品・アイス、食品・ガム、食品・食パン、食品・卵、飲料・牛乳、ペット・ドッグフード、ペット・キャットフード、ペット・猫砂、日用品・洗剤、日用品・トイレットペーパー）。同じ種類の品には、必ず同じ言葉を使う。呼び名は必ず付ける（「その他」だけにしない）。車や暖房の燃料は、その他・ガソリン、その他・軽油、その他・灯油 にする。`;
 const cleanKind = v => String(v || "").trim().slice(0, 30);
 let kindBusy = false;
 async function fillKinds() {
