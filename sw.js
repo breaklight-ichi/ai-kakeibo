@@ -1,7 +1,7 @@
 // AIレシート家計簿：オフラインでも画面が開くように、アプリ本体だけを保存する
 // （AIへの通信やレシートの画像は保存しない。記録は端末のIndexedDBにある）
-// 版39（貼り付け画面の説明を分かりやすく）
-const CACHE = "kakeibo-v39";
+// 版40（「*」付きや支払いの列がある答えも読み込む）
+const CACHE = "kakeibo-v40";
 const FILES = ["./", "index.html", "privacy.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png"];
 const WAIT_MS = 3000;
 self.addEventListener("install", e => {
