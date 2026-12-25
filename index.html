@@ -595,14 +595,14 @@ body.fsXL .navbar b{font-size:17px}
       <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="bkImg" checked>レシート画像も入れる（ファイルが大きくなります）</label>
       <div class="row" style="margin-top:8px">
         <button class="btn sm main" id="bkOut">バックアップを書き出す</button>
-        <label class="btn sm" style="position:relative;overflow:hidden">ファイルを読み込む<input type="file" accept=".json,application/json" id="bkIn" style="position:absolute;inset:0;opacity:0"></label>
+        <label class="btn sm" style="position:relative;overflow:hidden">ファイルを読み込む<input type="file" id="bkIn" style="position:absolute;inset:0;opacity:0"></label>
       </div>
       <div id="bkStatus"></div>
     </div>
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 40</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 41</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2659,7 +2659,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "40";
+const APP_VER = "41";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
