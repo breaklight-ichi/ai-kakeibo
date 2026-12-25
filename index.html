@@ -367,6 +367,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">今月の記録</h2>
         <div class="row"><button class="btn sm" id="addManual">＋ 手で入力</button><button class="btn sm" id="csv">CSVで保存</button></div></div>
+      <button class="btn" id="gmOpen" style="width:100%;margin:8px 0 6px">📋 Geminiで読んだ結果を貼り付ける</button>
       <p class="muted" style="margin:0 0 4px;font-size:12px">押すと直せます。<b>長押し（1秒）</b>で消せます。</p>
       <div id="entries"></div>
     </div>
@@ -601,7 +602,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 37</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 38</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2658,7 +2659,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "37";
+const APP_VER = "38";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2706,6 +2707,113 @@ function askDelEntry(id) {
   if ($("ldImg")) $("ldImg").onclick = () => { store.delImgs([id]); e.hasImg = false; save(); closePanel(true); render(); updImgInfo(); toast("画像を消しました（記録は残っています）"); };
 }
 $("panel").addEventListener("click", e => { const r = e.target.closest(".entry[data-e]"); if (r && !draft) openEntry(r.dataset.e); });
+// ===== Geminiアプリで読んだ結果を貼り付けて取り込む（鍵がなくても使える） =====
+const gmPrompt = () => `添付のレシートを読んで、次の形だけで出してください。説明はいりません。全体を1つのコードブロックの中に書いてください。
+日付,店名,品名,金額,費目,種類
+・1行に1品。日付は2026-12-26の形。
+・金額は数字だけ（けた区切りのカンマは付けない。税込みで払った額）。値引きはマイナスの行にする。
+・外税のレシートは、品名が「消費税」の行を足す。
+・費目は次の中から選ぶ：${catNames().join("、")}。分からなければ「未設定」。
+・種類は「食品・アイス」「日用品・洗剤」「その他・ガソリン」のような呼び方。
+・読めない所は推測せず「?」にする。
+・レシートごとに、品目の行のあとに「合計,店名,金額」の行を書く。`;
+
+// 1行を項目に分ける（カンマ・タブ・表の | 、"..." にも対応）
+function gmCells(line) {
+  let cells;
+  if (line.startsWith("|")) cells = line.replace(/^\||\|$/g, "").split("|");
+  else if (line.includes("\t")) cells = line.split("\t");
+  else {
+    cells = [""]; let q = false;
+    for (const ch of line.replace(/，/g, ",")) {
+      if (ch === '"') q = !q; else if (ch === "," && !q) cells.push(""); else cells[cells.length - 1] += ch;
+    }
+  }
+  return cells.map(c => c.normalize("NFKC").replace(/\*\*|`/g, "").trim());
+}
+// 金額の文字を数にする。「?」は null、金額でなければ undefined
+function gmNum(v) {
+  if (/^\?+円?$/.test(v)) return null;
+  const t = String(v).replace(/[¥\\円,\s]/g, "").replace(/^[▲△−‐]/, "-");
+  return /^-?\d+$/.test(t) ? Number(t) : undefined;
+}
+function gmDate(v) {
+  const m = String(v).match(/^(\d{4})\s*[-\/.年]\s*(\d{1,2})\s*[-\/.月]\s*(\d{1,2})日?/);
+  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? `${m[1]}-${pad(+m[2])}-${pad(+m[3])}` : "";
+}
+function gmParse(text) {
+  const groups = []; let skipped = 0;
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || /^```/.test(line) || /^[|\s:\-]+$/.test(line)) continue;
+    const c = gmCells(line);
+    if (c.length < 2 || (c.includes("品名") && c.includes("金額"))) continue;
+    const ti = c.findIndex(x => /^(合計|小計)$/.test(x));
+    if (ti === 0 || ti === 1 || ti === 2) {
+      if (c[ti] === "小計") continue;
+      const rest = c.slice(ti + 1).filter(Boolean);
+      // 合計は「合計,店名,金額」。けた区切りで分かれた金額はつなぐ
+      let amt = rest.pop();
+      while (amt && /^\d{3}$/.test(amt) && /^\d{1,3}$/.test(rest[rest.length - 1] || "")) amt = rest.pop() + amt;
+      const n = gmNum(amt || ""), st = normName(rest.join("") || c[ti - 1] || "");
+      const open = groups.filter(g => !g.closed);
+      const g = open.find(x => normName(x.store) === st) || open[0];
+      if (g) { g.total = n > 0 ? n : 0; g.closed = true; }
+      continue;
+    }
+    const date = gmDate(c[0]);
+    if (!date && !/^\?+$/.test(c[0])) { skipped++; continue; }
+    // 金額は3列目より後ろで、いちばん後ろにある数。その後ろが費目と種類
+    let k = c.length - 1;
+    while (k >= 3 && gmNum(c[k]) === undefined) k--;
+    if (k < 3) { skipped++; continue; }
+    let from = k, amt = c[k];
+    while (from - 1 >= 3 && /^\d{3}$/.test(c[from]) && /^-?[¥\\]?\d{1,3}$/.test(c[from - 1])) { from--; amt = c[from] + amt; }
+    const store = /^\?+$/.test(c[1]) ? "" : c[1], price = gmNum(amt);
+    const name = c.slice(2, from).join(",") || "品目";
+    let g = groups.find(x => !x.closed && x.store === store && x.date === (date || todayStr()));
+    if (!g) groups.push(g = { date: date || todayStr(), noDate: !date, store, items: [], total: 0, unread: 0 });
+    if (price === null || name === "?") g.unread++;
+    g.items.push({ name, price: price || 0, cat: c[k + 1] || "", kind: /^(\?+|未設定)?$/.test(c[k + 2] || "") ? "" : c[k + 2] });
+  }
+  return { groups, skipped };
+}
+function gmDrafts(groups) {
+  return groups.map((g, i) => {
+    const r = { items: g.items, store: g.store };
+    const d = { id: null, thumb: "", date: g.date, store: g.store, ...splitExtras(fixDiscounts(r), r), total: g.total, pay: plus().pay ? "現金" : "" };
+    if (groups.length > 1) { d.qi = i + 1; d.qn = groups.length; d.whole = true; }
+    d.note = ["📋 貼り付けた内容を読み込みました。レシートと見比べてください。",
+      g.noDate ? "日付が読めていないので、今日の日付にしています。" : "",
+      g.unread ? `読めなかった所（?）が ${g.unread}か所あります。` : ""].filter(Boolean).join("");
+    return d;
+  });
+}
+$("gmOpen").onclick = () => {
+  openPanel(`<h2>📋 Geminiの結果を貼り付ける</h2>
+    <p class="muted" style="margin-top:0">APIの鍵がなくても使えます。レシートの読み取りはGeminiアプリで行います（カード番号や名前は写さないでください）。</p>
+    <p style="margin:8px 0 4px"><b>①</b> 頼む文をコピーする</p>
+    <button class="btn" id="gmCopy" style="width:100%">頼む文をコピー</button>
+    <textarea class="t hidden" id="gmPromptBox" rows="6" readonly style="width:100%;font-size:12px;margin-top:6px"></textarea>
+    <p style="margin:10px 0 4px"><b>②</b> Geminiアプリで、レシートの写真とコピーした文を送る</p>
+    <p style="margin:10px 0 4px"><b>③</b> 答えをコピーして、下の枠を長押しして貼り付ける</p>
+    <textarea class="t" id="gmText" rows="8" style="width:100%;font-size:13px" placeholder="日付,店名,品名,金額,費目,種類"></textarea>
+    <p class="err hidden" id="gmErr"></p>
+    <div class="row" style="justify-content:space-between;margin-top:10px"><button class="btn" id="gmNo">やめる</button><button class="btn main" id="gmOk">読み込んで確かめる</button></div>`);
+  $("gmNo").onclick = () => closePanel();
+  $("gmCopy").onclick = async () => {
+    const t = gmPrompt();
+    try { await navigator.clipboard.writeText(t); toast("コピーしました。Geminiアプリに貼ってください"); }
+    catch (e) { const b = $("gmPromptBox"); b.value = t; b.classList.remove("hidden"); b.select(); toast("枠の文を全部選んでコピーしてください"); }
+  };
+  $("gmOk").onclick = () => {
+    const { groups, skipped } = gmParse($("gmText").value);
+    const ds = gmDrafts(groups).filter(d => d.items.length);
+    if (!ds.length) { $("gmErr").textContent = "読み込める行がありません。「日付,店名,品名,金額」の形の行を貼ってください。①の文を使うと、この形で答えてもらえます。"; $("gmErr").classList.remove("hidden"); return; }
+    if (skipped) ds[0].note += `形が違って読み込めなかった行が ${skipped}行あります。`;
+    queue = ds.slice(1); showDraft(ds[0]);
+  };
+};
 $("addManual").onclick = () => { draft = { id: null, manual: true, thumb: "", date: month === todayStr().slice(0, 7) ? todayStr() : month + "-01", store: "", items: [{ name: "", price: 0, cat: catNames()[0] }], total: 0, pay: "" }; renderDraft(); };
 
 $("sheet").addEventListener("change", e => {
