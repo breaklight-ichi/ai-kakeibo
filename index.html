@@ -602,7 +602,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 38</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 39</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2659,7 +2659,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "38";
+const APP_VER = "39";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2716,7 +2716,13 @@ const gmPrompt = () => `添付のレシートを読んで、次の形だけで�
 ・費目は次の中から選ぶ：${catNames().join("、")}。分からなければ「未設定」。
 ・種類は「食品・アイス」「日用品・洗剤」「その他・ガソリン」のような呼び方。
 ・読めない所は推測せず「?」にする。
-・レシートごとに、品目の行のあとに「合計,店名,金額」の行を書く。`;
+・レシートごとに、品目の行のあとに「合計,店名,金額」の行を必ず書く。金額はレシートに印字された支払額（税込み）。
+・【】などの見出しや、空の説明は書かない。
+書き方の例（税が別に足されるレシート）：
+日付,店名,品名,金額,費目,種類
+2026-01-05,○○店,食パン,150,${catNames()[0]},食品・食パン
+2026-01-05,○○店,消費税,12,未設定,
+合計,○○店,162`;
 
 // 1行を項目に分ける（カンマ・タブ・表の | 、"..." にも対応）
 function gmCells(line) {
@@ -2785,19 +2791,21 @@ function gmDrafts(groups) {
     if (groups.length > 1) { d.qi = i + 1; d.qn = groups.length; d.whole = true; }
     d.note = ["📋 貼り付けた内容を読み込みました。レシートと見比べてください。",
       g.noDate ? "日付が読めていないので、今日の日付にしています。" : "",
+      g.total ? "" : "⚠ 合計の行がないので、金額の合い方を確かめられません。レシートの合計と下の合計を見比べて、足りないときは消費税を「外税」にして金額を入れてください。",
       g.unread ? `読めなかった所（?）が ${g.unread}か所あります。` : ""].filter(Boolean).join("");
     return d;
   });
 }
 $("gmOpen").onclick = () => {
   openPanel(`<h2>📋 Geminiの結果を貼り付ける</h2>
-    <p class="muted" style="margin-top:0">APIの鍵がなくても使えます。レシートの読み取りはGeminiアプリで行います（カード番号や名前は写さないでください）。</p>
-    <p style="margin:8px 0 4px"><b>①</b> 頼む文をコピーする</p>
-    <button class="btn" id="gmCopy" style="width:100%">頼む文をコピー</button>
+    <p class="muted" style="margin-top:0">レシートを読むのは<b>Geminiアプリ</b>です。その返事をここに貼ると、家計簿に入ります。APIの鍵は要りません（カード番号や名前は写さないでください）。</p>
+    <p style="margin:8px 0 4px"><b>①</b> 下のボタンを押す<br><span class="muted" style="font-size:12px">「レシートをこう読んでください」というGeminiへのお願いの文章がコピーされます。中身は読まなくて大丈夫です。</span></p>
+    <button class="btn" id="gmCopy" style="width:100%">📄 Geminiへのお願いをコピー</button>
+    <details style="margin-top:6px"><summary class="muted" style="cursor:pointer;font-size:13px">👀 コピーされる文章を見る</summary><p class="muted" style="white-space:pre-wrap;font-size:12px;margin:6px 0">${esc(gmPrompt())}</p></details>
     <textarea class="t hidden" id="gmPromptBox" rows="6" readonly style="width:100%;font-size:12px;margin-top:6px"></textarea>
-    <p style="margin:10px 0 4px"><b>②</b> Geminiアプリで、レシートの写真とコピーした文を送る</p>
-    <p style="margin:10px 0 4px"><b>③</b> 答えをコピーして、下の枠を長押しして貼り付ける</p>
-    <textarea class="t" id="gmText" rows="8" style="width:100%;font-size:13px" placeholder="日付,店名,品名,金額,費目,種類"></textarea>
+    <p style="margin:10px 0 4px"><b>②</b> <a href="https://gemini.google.com/app" target="_blank" rel="noopener" style="color:var(--accent);font-weight:800">Gemini</a>を開き、レシートの写真を選ぶ。文字を打つ欄を<b>長押し→「貼り付け」</b>して送る</p>
+    <p style="margin:10px 0 4px"><b>③</b> Geminiの返事の<b>コピー</b>ボタンを押す。ここに戻って、下の枠を<b>長押し→「貼り付け」</b></p>
+    <textarea class="t" id="gmText" rows="8" style="width:100%;font-size:13px;background:transparent;color:inherit;border:1px solid var(--accent);border-radius:10px;padding:8px" placeholder="Geminiの返事をここに貼り付け"></textarea>
     <p class="err hidden" id="gmErr"></p>
     <div class="row" style="justify-content:space-between;margin-top:10px"><button class="btn" id="gmNo">やめる</button><button class="btn main" id="gmOk">読み込んで確かめる</button></div>`);
   $("gmNo").onclick = () => closePanel();
@@ -2809,7 +2817,7 @@ $("gmOpen").onclick = () => {
   $("gmOk").onclick = () => {
     const { groups, skipped } = gmParse($("gmText").value);
     const ds = gmDrafts(groups).filter(d => d.items.length);
-    if (!ds.length) { $("gmErr").textContent = "読み込める行がありません。「日付,店名,品名,金額」の形の行を貼ってください。①の文を使うと、この形で答えてもらえます。"; $("gmErr").classList.remove("hidden"); return; }
+    if (!ds.length) { $("gmErr").textContent = "読み込める行がありません。「日付,店名,品名,金額」の形の行を貼ってください。①のお願いを一緒に送ると、この形で返事が来ます。"; $("gmErr").classList.remove("hidden"); return; }
     if (skipped) ds[0].note += `形が違って読み込めなかった行が ${skipped}行あります。`;
     queue = ds.slice(1); showDraft(ds[0]);
   };
