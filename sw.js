@@ -1,7 +1,7 @@
-// AIレシート家計簿：オフラインでも画面が開くように、アプリ本体だけを保存する
-// （AIへの通信やレシートの画像は保存しない。記録は端末のIndexedDBにある）
-// 版37（定期的に買う物の重さを kg に）
-const CACHE = "kakeibo-v37";
+// 片付けナビ：オフラインでも画面が開くように、アプリ本体だけを保存する
+// （AIへの通信や写真は保存しない）
+// 版9（通信が遅いときに、まっ白のまま待たせない）
+const CACHE = "katazuke-v9";
 const FILES = ["./", "index.html", "privacy.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png"];
 const WAIT_MS = 3000;
 self.addEventListener("install", e => {
