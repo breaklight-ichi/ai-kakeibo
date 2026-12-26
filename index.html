@@ -602,7 +602,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 42</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 43</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2659,7 +2659,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "42";
+const APP_VER = "43";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2906,6 +2906,8 @@ const sizeOf = x => sizeParse(sizeText(x) || x.name) || (x.raw && !sizeText(x) ?
 const fmtSize = z => z.u === "ml" && z.v >= 1000 ? +(z.v / 1000).toFixed(2) + "L" : z.u === "g" && z.v >= 1000 ? +(z.v / 1000).toFixed(2) + "kg" : z.v + z.u;
 const perBase = u => u === "ml" || u === "g" ? 100 : 1;
 const perText = (z, price) => { const p = price / z.v * perBase(z.u); return `${perBase(z.u) === 100 ? "100" : "1"}${z.u}あたり ${p < 100 ? +p.toFixed(1) + "円" : yen(Math.round(p))}`; };
+// 表の商品名からは量の部分を外す（量は「量」の欄に出す）。全部消えるときは元のまま
+const shortName = n => String(n).normalize("NFKC").replace(/[(]?\s*(?:\d+\s*(?:本|缶|個|袋|パック)?\s*[x×*]\s*)?\d[\d,.]*\s*(?:ミリリットル|ml|リットル|l(?![a-zサ])|キロ|kg|グラム|g(?![a-z])|個|本|枚|袋|ロール|回分|回|包|錠|缶|箱)(?:入り?)?(?:\s*[x×*]\s*\d+\s*(?:本|缶|個|袋|パック)?)?(?:あたり)?\s*[)]?/gi, " ").replace(/\s+/g, " ").trim() || n;
 function searchPrices() {
   const q = findKey($("pq").value); if (!q) { $("pres").innerHTML = ""; return; }
   const town = $("pqTown").value, shops = priceMemos().filter(m => m.town === town).map(m => m.store);
@@ -2918,18 +2920,19 @@ function searchPrices() {
     if (town && m.town !== town) return;
     (m.items || []).forEach(x => { if (hit(x)) rows.push({ date: m.date, shop: shopName(m), name: x.name, price: x.price, kind: kindOf(x), size: sizeOf(x), seen: true, calc: x.calc }); });
   });
-  rows.sort((a, b) => b.date.localeCompare(a.date));
+  // 量あたりが安い順（ml・g・個などの単位ごと）。量がまだの品は、後ろに新しい順
+  const units = ["ml", "g"], rank = r => !r.size || !(r.price > 0) ? "~" : (units.includes(r.size.u) ? units.indexOf(r.size.u) : 2) + r.size.u;
+  const per = r => r.price / r.size.v;
+  rows.sort((a, b) => rank(a).localeCompare(rank(b)) || (rank(a) !== "~" && per(a) - per(b)) || b.date.localeCompare(a.date));
   if (!rows.length) { $("pres").innerHTML = `<p class="muted">見つかりませんでした。</p>`; return; }
-  const low = rows.reduce((a, r) => r.price < a.price ? r : a), day = d => (d.slice(0, 4) !== todayStr().slice(0, 4) ? d.slice(0, 4) + "/" : "") + md(d);
-  // 量あたりでいちばん安いもの（ml・g・個数は、それぞれの中で比べる）
-  const best = {};
-  rows.forEach(r => { if (!r.size || !(r.price > 0)) return; const b = best[r.size.u] = best[r.size.u] || { n: 0, r }; b.n++; if (r.price / r.size.v < b.r.price / b.r.size.v) b.r = r; });
-  const bestRows = Object.values(best).filter(b => b.n > 1).map(b => b.r), noSize = rows.filter(r => !r.size).length;
-  const bestHtml = bestRows.map(r => `<p style="margin:4px 0"><b>量あたりで安いのは ${esc(r.shop)} の「${esc(r.name)}」</b><br><span class="muted" style="font-size:12px">${fmtSize(r.size)} ${yen(r.price)}　→　${perText(r.size, r.price)}</span></p>`).join("");
-  $("pres").innerHTML = `${bestHtml}<p style="margin:8px 0 4px"><b>いちばん安いのは ${esc(low.shop)} の ${yen(low.price)}</b><br><span class="muted" style="font-size:12px">${day(low.date)}に${low.seen ? "見た" : "買った"}値段「${esc(low.name)}」。量がちがう商品もあるので、量もあわせて見てください。</span></p>
-    <div class="tablebox" style="max-height:320px"><table><thead><tr><th>店・日付</th><th>商品</th><th class="num">値段</th></tr></thead><tbody>${rows.slice(0, 60).map(r =>
-    `<tr><td style="white-space:normal">${esc(r.shop)}<div class="muted" style="font-size:11px">${day(r.date)}</div></td><td data-kn="${esc(r.name)}" style="cursor:pointer;white-space:normal">${r.seen ? "👀 " : ""}${esc(r.name)}<div class="muted" style="font-size:11px">🏷 ${esc(r.kind || "種類なし")}</div><div style="font-size:12px">${r.size ? `📏 ${fmtSize(r.size)}　${perText(r.size, r.price)}` : `<u>📏 量を入れる</u>`}</div></td><td class="num">${r.calc ? "約" : ""}${yen(r.price)}</td></tr>`).join("")}</tbody></table></div>
-    <p class="muted" style="margin:4px 0 0;font-size:12px">商品名を押すと、量（ml・g・個数）と種類を入れられます。${noSize ? `量がまだの品が${noSize}件あります。` : ""}</p>
+  const day = d => (d.slice(0, 4) !== todayStr().slice(0, 4) ? d.slice(0, 4) + "/" : "") + md(d);
+  const best = {}; rows.forEach(r => { if (rank(r) === "~") return; const x = best[r.size.u] = best[r.size.u] || { n: 0, min: per(r) }; x.n++; x.min = Math.min(x.min, per(r)); });
+  const isBest = r => rank(r) !== "~" && best[r.size.u].n > 1 && per(r) <= best[r.size.u].min + 1e-9;
+  const noSize = rows.filter(r => !r.size).length;
+  $("pres").innerHTML = `<div class="tablebox" style="max-height:320px;margin-top:8px"><table style="font-size:13px"><thead><tr><th>店・日付</th><th>商品</th><th>量</th><th class="num">値段</th></tr></thead><tbody>${rows.slice(0, 60).map(r =>
+    `<tr><td style="white-space:normal;padding-left:6px;padding-right:6px">${esc(r.shop)}<div class="muted" style="font-size:11px">${day(r.date)}</div></td><td data-kn="${esc(r.name)}" style="cursor:pointer;white-space:normal;padding-left:6px;padding-right:6px">${r.seen ? "👀 " : ""}${esc(r.size ? shortName(r.name) : r.name)}<div class="muted" style="font-size:11px">🏷 ${esc(r.kind || "種類なし")}</div></td><td data-kn="${esc(r.name)}" data-qty="1" style="cursor:pointer;padding-left:6px;padding-right:6px">${r.size ? `${isBest(r) ? "★" : ""}<b>${esc(fmtSize(r.size))}</b><div class="muted" style="font-size:10px">${perText(r.size, r.price).replace("あたり ", "<br>")}</div>` : `<u class="muted">入れる</u>`}</td><td class="num" style="padding-left:6px;padding-right:6px">${r.calc ? "約" : ""}${yen(r.price)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">量あたりがお得な順です。★は、同じ単位の中でいちばんお得な品です。</p>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">「量」の欄を押すと入れられます。商品名を押すと、種類も直せます。${noSize ? `量がまだの品が${noSize}件あります。` : ""}</p>
     ${rows.some(r => r.seen) ? `<p class="muted" style="margin:4px 0 0;font-size:12px">👀＝値札・チラシで見た値段（買っていない）${rows.some(r => r.calc) ? "　約＝税抜から税込を計算した値段" : ""}</p>` : ""}`;
 }
 $("pq").oninput = searchPrices;
@@ -2976,16 +2979,23 @@ ${part.map((n, j) => `${j + 1}. ${n}`).join("\n")}`);
     $("kdFill").insertAdjacentHTML("beforeend", `<p class="err">${esc(errMsg(e))}</p>`);
   }
 }
-function openKindForm(name) {
+function openKindForm(name, qty) {
   const item = goodsItems().find(x => x.name === name) || { name };
   openPanel(`<h2>📏 量と種類</h2><p style="margin-top:0">${esc(name)}</p>
     <label class="f">1個の量（ml・L・g・kg・個・枚・ロールなど）</label>
     <input class="t" id="kdSize" maxlength="20" value="${esc(sizeText(item) || (sizeParse(name) ? fmtSize(sizeParse(name)) : ""))}" placeholder="例：900ml　1.5L　12ロール">
-    <p class="muted" style="margin:6px 0 10px;font-size:12px">まとめ買いは「350ml×6」のように入れます。</p>
+    <div class="row" style="gap:6px;margin-top:6px">${["ml", "L", "g", "kg", "個", "本"].map(u => `<button class="btn sm" data-unit="${u}">${u}</button>`).join("")}</div>
+    <p class="muted" style="margin:6px 0 10px;font-size:12px">数字を入れてから、単位のボタンを押します。まとめ買いは「350ml×6」のように入れます。</p>
     <label class="f">種類</label>
     <input class="t" id="kdIn" list="kdList" maxlength="30" value="${esc(kindOf(item))}" placeholder="例：ペット・ドッグフード">
     <p class="muted" style="margin:6px 0 0;font-size:12px">同じ商品名の品は、すべてこの量と種類になります。</p>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="kdNo">やめる</button><button class="btn main" id="kdOk">決める</button></div>`);
+  $("panel").querySelectorAll("[data-unit]").forEach(b => b.onclick = () => {
+    const i = $("kdSize"), n = i.value.normalize("NFKC").match(/\d[\d.,]*(?!.*\d)/);
+    if (!n) { toast("先に数字を入れてください"); i.focus(); return; }
+    i.value = i.value.normalize("NFKC").slice(0, n.index + n[0].length) + b.dataset.unit;
+  });
+  if (qty) $("kdSize").focus();
   $("kdNo").onclick = () => closePanel();
   $("kdOk").onclick = () => {
     const size = $("kdSize").value.normalize("NFKC").trim();
@@ -2995,7 +3005,7 @@ function openKindForm(name) {
     save(); closePanel(); renderKinds(); searchPrices(); toast("直しました");
   };
 }
-$("pres").addEventListener("click", e => { const t = e.target.closest("[data-kn]"); if (t) openKindForm(t.dataset.kn); });
+$("pres").addEventListener("click", e => { const t = e.target.closest("[data-kn]"); if (t) openKindForm(t.dataset.kn, t.dataset.qty); });
 $("kdChips").addEventListener("click", e => { const b = e.target.closest("[data-kind]"); if (b) { $("pq").value = b.dataset.kind; searchPrices(); $("pq").scrollIntoView({ block: "start" }); } });
 $("pqTown").onchange = searchPrices;
 

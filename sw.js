@@ -1,7 +1,7 @@
 // AIレシート家計簿：オフラインでも画面が開くように、アプリ本体だけを保存する
 // （AIへの通信やレシートの画像は保存しない。記録は端末のIndexedDBにある）
-// 版42（値段調べで量と量あたりの値段を見比べられるように）
-const CACHE = "kakeibo-v42";
+// 版43（値段しらべの表に量の欄。量あたりがお得な順）
+const CACHE = "kakeibo-v43";
 const FILES = ["./", "index.html", "privacy.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png"];
 const WAIT_MS = 3000;
 self.addEventListener("install", e => {
