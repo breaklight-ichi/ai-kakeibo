@@ -602,7 +602,7 @@ body.fsXL .navbar b{font-size:17px}
     <div class="card">
       <h2>データについて</h2>
       <p class="muted" style="margin:0">記録はこの端末の中だけに保存されます。AIに送るのは読み取る瞬間の画像と、ふり返りのときの集計だけで、あなたの鍵でGoogle（Gemini）へ直接送ります。運営者には届きません。</p>
-      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 43</p>
+      <p style="margin:8px 0 0;font-size:14px"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　／　お問い合わせ：breaklight.ichi@gmail.com　／　版 45</p>
       <div class="row" style="margin-top:8px"><button class="btn sm warn" id="wipe">記録をすべて消す</button></div>
     </div>
   </section>
@@ -2659,7 +2659,7 @@ function openReport(summary, onBack) {
   $("rpMail").onclick = () => { setTimeout(back, 600); location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("AIの答えの報告（AIレシート家計簿）")}&body=${encodeURIComponent(body())}`; };
   $("rpCopy").onclick = async () => { try { await navigator.clipboard.writeText(body()); toast(`コピーしました。${CONTACT} に送ってください`); back(); } catch (e) { toast(CONTACT + " に送ってください"); } };
 }
-const APP_VER = "43";
+const APP_VER = "45";
 $("plusBatch").onchange = e => { plus().batch = e.target.checked; save(); toast(e.target.checked ? "まとめて読み取りをONにしました" : "まとめて読み取りをOFFにしました"); };
 $("plusPay").onchange = e => { plus().pay = e.target.checked; save(); };
 $("plusForm").onchange = e => { plus().form = e.target.checked; save(); };
@@ -2908,10 +2908,14 @@ const perBase = u => u === "ml" || u === "g" ? 100 : 1;
 const perText = (z, price) => { const p = price / z.v * perBase(z.u); return `${perBase(z.u) === 100 ? "100" : "1"}${z.u}あたり ${p < 100 ? +p.toFixed(1) + "円" : yen(Math.round(p))}`; };
 // 表の商品名からは量の部分を外す（量は「量」の欄に出す）。全部消えるときは元のまま
 const shortName = n => String(n).normalize("NFKC").replace(/[(]?\s*(?:\d+\s*(?:本|缶|個|袋|パック)?\s*[x×*]\s*)?\d[\d,.]*\s*(?:ミリリットル|ml|リットル|l(?![a-zサ])|キロ|kg|グラム|g(?![a-z])|個|本|枚|袋|ロール|回分|回|包|錠|缶|箱)(?:入り?)?(?:\s*[x×*]\s*\d+\s*(?:本|缶|個|袋|パック)?)?(?:あたり)?\s*[)]?/gi, " ").replace(/\s+/g, " ").trim() || n;
+// くらべる名前。state.aliases は { 商品名: まとめる名前 }
+const aliasMap = () => (state.aliases = state.aliases || {});
+// 空白・記号・メーカー名のちがいは、同じ商品とみなす
+const goodsKey = t => findKey(t).replace(/^(アサヒ|サントリー|コカ・?コーラ|キリン|伊藤園|ダイドー|ポッカサッポロ|ポッカ|ucc)/, "").replace(/[・･\-‐()\[\]]/g, "");
 function searchPrices() {
   const q = findKey($("pq").value); if (!q) { $("pres").innerHTML = ""; return; }
   const town = $("pqTown").value, shops = priceMemos().filter(m => m.town === town).map(m => m.store);
-  const rows = [], hit = x => [x.name, x.raw, kindOf(x)].some(t => findKey(t).includes(q));
+  const rows = [], hit = x => [x.name, x.raw, kindOf(x), aliasMap()[normName(x.name)]].some(t => findKey(t).includes(q));
   state.entries.forEach(e => {
     if (town && !shops.some(n => sameShop(n, e.store))) return; // レシートには町がないので、その町でメモした店と同じ店だけ
     e.items.forEach(x => { if (hit(x)) rows.push({ date: e.date, shop: e.store || "（店名なし）", name: x.name, price: x.price, kind: kindOf(x), size: sizeOf(x) }); });
@@ -2920,19 +2924,34 @@ function searchPrices() {
     if (town && m.town !== town) return;
     (m.items || []).forEach(x => { if (hit(x)) rows.push({ date: m.date, shop: shopName(m), name: x.name, price: x.price, kind: kindOf(x), size: sizeOf(x), seen: true, calc: x.calc }); });
   });
-  // 量あたりが安い順（ml・g・個などの単位ごと）。量がまだの品は、後ろに新しい順
-  const units = ["ml", "g"], rank = r => !r.size || !(r.price > 0) ? "~" : (units.includes(r.size.u) ? units.indexOf(r.size.u) : 2) + r.size.u;
-  const per = r => r.price / r.size.v;
-  rows.sort((a, b) => rank(a).localeCompare(rank(b)) || (rank(a) !== "~" && per(a) - per(b)) || b.date.localeCompare(a.date));
   if (!rows.length) { $("pres").innerHTML = `<p class="muted">見つかりませんでした。</p>`; return; }
   const day = d => (d.slice(0, 4) !== todayStr().slice(0, 4) ? d.slice(0, 4) + "/" : "") + md(d);
-  const best = {}; rows.forEach(r => { if (rank(r) === "~") return; const x = best[r.size.u] = best[r.size.u] || { n: 0, min: per(r) }; x.n++; x.min = Math.min(x.min, per(r)); });
-  const isBest = r => rank(r) !== "~" && best[r.size.u].n > 1 && per(r) <= best[r.size.u].min + 1e-9;
+  // 「同じ商品・同じ量」ごとにまとめて、お店の値段を比べる
+  rows.forEach(r => { r.title = aliasMap()[normName(r.name)] || shortName(r.name); r.key = goodsKey(r.title); r.zk = r.size ? r.size.v + r.size.u : ""; });
+  const sizes = {};
+  rows.forEach(r => { if (r.zk) (sizes[r.key] = sizes[r.key] || new Map()).set(r.zk, r.size); });
+  const groups = new Map();
+  rows.forEach(r => { // 量がまだの品は、同じ商品の量が1種類だけなら、そこに入れる
+    const only = !r.zk && sizes[r.key] && sizes[r.key].size === 1 ? [...sizes[r.key]][0] : null;
+    const zk = only ? only[0] : r.zk, k = r.key + "|" + zk;
+    const g = groups.get(k) || { title: r.title, size: only ? only[1] : r.size, kind: r.kind, name: r.name, shops: new Map() };
+    groups.set(k, g);
+    const shop = normName(r.shop), old = g.shops.get(shop);
+    if (!old || r.date > old.date) g.shops.set(shop, r); // 同じお店は、新しい値段だけ
+  });
+  const list = [...groups.values()].map(g => ({ ...g, rows: [...g.shops.values()].sort((a, b) => a.price - b.price || b.date.localeCompare(a.date)) }));
+  const newest = g => g.rows.reduce((d, r) => r.date > d ? r.date : d, "");
+  list.sort((a, b) => (b.rows.length > 1) - (a.rows.length > 1) || newest(b).localeCompare(newest(a)));
+  const pad6 = 'style="padding-left:6px;padding-right:6px"';
+  const body = list.slice(0, 40).map(g => {
+    const min = g.rows[0].price, many = g.rows.length > 1;
+    return `<tr><td colspan="3" data-kn="${esc(g.name)}" style="cursor:pointer;white-space:normal;background:var(--line);padding:6px"><b>${esc(g.title)}</b>${g.size ? `　<b>${esc(fmtSize(g.size))}</b>` : ""}<div class="muted" style="font-size:11px">🏷 ${esc(g.kind || "種類なし")}</div></td></tr>` +
+      g.rows.map(r => `<tr><td data-kn="${esc(r.name)}" style="cursor:pointer;white-space:normal;padding-left:6px;padding-right:6px">${r.seen ? "👀 " : ""}${esc(r.shop)}<div class="muted" style="font-size:11px">${day(r.date)}${goodsKey(shortName(r.name)) !== goodsKey(g.title) ? `　${esc(r.name)}` : ""}</div></td><td data-kn="${esc(r.name)}" data-qty="1" style="cursor:pointer;padding-left:6px;padding-right:6px">${r.size ? `${esc(fmtSize(r.size))}<div class="muted" style="font-size:10px">${perText(r.size, r.price).replace("あたり ", "<br>")}</div>` : `<u class="muted">入れる</u>`}</td><td class="num" ${pad6}>${many && r.price === min ? "★" : ""}<b>${r.calc ? "約" : ""}${yen(r.price)}</b>${many && r.price > min ? `<div style="font-size:11px;color:var(--danger,#c0392b)">+${yen(r.price - min)}</div>` : ""}</td></tr>`).join("");
+  }).join("");
   const noSize = rows.filter(r => !r.size).length;
-  $("pres").innerHTML = `<div class="tablebox" style="max-height:320px;margin-top:8px"><table style="font-size:13px"><thead><tr><th>店・日付</th><th>商品</th><th>量</th><th class="num">値段</th></tr></thead><tbody>${rows.slice(0, 60).map(r =>
-    `<tr><td style="white-space:normal;padding-left:6px;padding-right:6px">${esc(r.shop)}<div class="muted" style="font-size:11px">${day(r.date)}</div></td><td data-kn="${esc(r.name)}" style="cursor:pointer;white-space:normal;padding-left:6px;padding-right:6px">${r.seen ? "👀 " : ""}${esc(r.size ? shortName(r.name) : r.name)}<div class="muted" style="font-size:11px">🏷 ${esc(r.kind || "種類なし")}</div></td><td data-kn="${esc(r.name)}" data-qty="1" style="cursor:pointer;padding-left:6px;padding-right:6px">${r.size ? `${isBest(r) ? "★" : ""}<b>${esc(fmtSize(r.size))}</b><div class="muted" style="font-size:10px">${perText(r.size, r.price).replace("あたり ", "<br>")}</div>` : `<u class="muted">入れる</u>`}</td><td class="num" style="padding-left:6px;padding-right:6px">${r.calc ? "約" : ""}${yen(r.price)}</td></tr>`).join("")}</tbody></table></div>
-    <p class="muted" style="margin:4px 0 0;font-size:12px">量あたりがお得な順です。★は、同じ単位の中でいちばんお得な品です。</p>
-    <p class="muted" style="margin:4px 0 0;font-size:12px">「量」の欄を押すと入れられます。商品名を押すと、種類も直せます。${noSize ? `量がまだの品が${noSize}件あります。` : ""}</p>
+  $("pres").innerHTML = `<div class="tablebox" style="max-height:320px;margin-top:8px"><table style="font-size:13px"><thead><tr><th>お店・日付</th><th>量</th><th class="num">値段</th></tr></thead><tbody>${body}</tbody></table></div>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">同じ商品・同じ量ごとに、お店の値段（いちばん新しいもの）を並べています。★は、その中でいちばん安いお店です。</p>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">商品名を押すと、量・種類を直したり、書き方がちがう品を同じ商品にまとめたりできます。${noSize ? `量がまだの品が${noSize}件あります。` : ""}</p>
     ${rows.some(r => r.seen) ? `<p class="muted" style="margin:4px 0 0;font-size:12px">👀＝値札・チラシで見た値段（買っていない）${rows.some(r => r.calc) ? "　約＝税抜から税込を計算した値段" : ""}</p>` : ""}`;
 }
 $("pq").oninput = searchPrices;
@@ -2986,9 +3005,13 @@ function openKindForm(name, qty) {
     <input class="t" id="kdSize" maxlength="20" value="${esc(sizeText(item) || (sizeParse(name) ? fmtSize(sizeParse(name)) : ""))}" placeholder="例：900ml　1.5L　12ロール">
     <div class="row" style="gap:6px;margin-top:6px">${["ml", "L", "g", "kg", "個", "本"].map(u => `<button class="btn sm" data-unit="${u}">${u}</button>`).join("")}</div>
     <p class="muted" style="margin:6px 0 10px;font-size:12px">数字を入れてから、単位のボタンを押します。まとめ買いは「350ml×6」のように入れます。</p>
+    <label class="f">くらべる名前（同じ商品なら、同じ名前にします）</label>
+    <input class="t" id="kdAlias" list="kdNames" maxlength="60" value="${esc(aliasMap()[normName(name)] || shortName(name))}">
+    <datalist id="kdNames">${[...new Set(goodsItems().map(x => aliasMap()[normName(x.name)] || shortName(x.name)))].slice(0, 500).map(n => `<option value="${esc(n)}"></option>`).join("")}</datalist>
+    <p class="muted" style="margin:6px 0 10px;font-size:12px">味がちがう品は、ちがう名前のままにしてください。</p>
     <label class="f">種類</label>
     <input class="t" id="kdIn" list="kdList" maxlength="30" value="${esc(kindOf(item))}" placeholder="例：ペット・ドッグフード">
-    <p class="muted" style="margin:6px 0 0;font-size:12px">同じ商品名の品は、すべてこの量と種類になります。</p>
+    <p class="muted" style="margin:6px 0 0;font-size:12px">同じ商品名の品は、すべてこの内容になります。</p>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="kdNo">やめる</button><button class="btn main" id="kdOk">決める</button></div>`);
   $("panel").querySelectorAll("[data-unit]").forEach(b => b.onclick = () => {
     const i = $("kdSize"), n = i.value.normalize("NFKC").match(/\d[\d.,]*(?!.*\d)/);
@@ -3001,6 +3024,8 @@ function openKindForm(name, qty) {
     const size = $("kdSize").value.normalize("NFKC").trim();
     if (size && !sizeParse(size)) { toast("量は「900ml」のように、数字と単位で入れてください"); $("kdSize").focus(); return; }
     if (size) sizeMap()[normName(name)] = size; else delete sizeMap()[normName(name)];
+    const al = $("kdAlias").value.trim().slice(0, 60);
+    if (al && al !== shortName(name)) aliasMap()[normName(name)] = al; else delete aliasMap()[normName(name)];
     const k = cleanKind($("kdIn").value); if (k !== kindOf(item)) kindMap()[normName(name)] = k;
     save(); closePanel(); renderKinds(); searchPrices(); toast("直しました");
   };
